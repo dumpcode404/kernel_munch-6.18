@@ -10,6 +10,16 @@ config MSM_ADSPRPC
 	  Downstream /dev/adsprpc-smd driver ported from msm-4.19.
 
 
+config MUNCH_SECURE_PLAYBACK
+	bool "Protected video playback on Xiaomi munch"
+	depends on MUNCH_QSEECOM && ARM_SMMU_QCOM && ARM64_4K_PAGES
+	depends on MSM_VIDC_V4L2=y && QCOM_SDE_DISPLAY=y && QCOM_KGSL_IOMMU
+	depends on QCOM_KGSL=y && !QCOM_KGSL_USE_SHMEM && CRYPTO_DEV_QCE=n
+	default n
+	help
+	  Enable Kona protected ION, translation tables, video, display,
+	  GPU and the OEMCrypto QCE mapping interface together.
+
 config MUNCH_QSEECOM
 	bool "Munch legacy ION and QSEECOM"
 	depends on ARM64 && QCOM_SCM=y && DMABUF_HEAPS_SYSTEM=y && DMABUF_HEAPS_CMA=y
