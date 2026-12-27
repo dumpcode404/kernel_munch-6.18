@@ -43,23 +43,25 @@
 		compatible = "qcom,munch-qcedev";
 		reg = <0 0x1de0000 0 0x20000>, <0 0x1dc4000 0 0x24000>;
 		reg-names = "crypto-base", "crypto-bam-base";
-		interconnects = <&aggre2_noc MASTER_CRYPTO_CORE_0 0 &mc_virt SLAVE_EBI_CH0 0>;
-		interconnect-names = "memory";
+		qcom,playback-gpu = <&msm_gpu>;
+		qcom,conflicts = <&crypto &cryptobam>;
 		qcom,playback-banks = <&vidc_secure_bitstream_cb &vidc_secure_pixel_cb
 				       &vidc_secure_non_pixel_cb &smmu_sde_sec &gfx3d_secure>;
 
-		ns-context {
-			compatible = "qcom,qcedev,context-bank";
-			iommus = <&apps_smmu 0x592 0>, <&apps_smmu 0x598 0>,
-				 <&apps_smmu 0x599 0>, <&apps_smmu 0x59f 0>;
-		};
+		qcom,qce-banks = <&qce_ns &qce_sec>;
+	};
 
-		secure-context {
-			compatible = "qcom,qcedev,context-bank";
-			iommus = <&apps_smmu 0x593 0>, <&apps_smmu 0x59c 0>,
-				 <&apps_smmu 0x59d 0>, <&apps_smmu 0x59e 0>;
-			qcom,iommu-vmid = <9>;
-			qcom,secure-context-bank;
-		};
+	qce_ns: qce-ns-context {
+		compatible = "qcom,qcedev,context-bank";
+		iommus = <&apps_smmu 0x592 0>, <&apps_smmu 0x598 0>,
+			 <&apps_smmu 0x599 0>, <&apps_smmu 0x59f 0>;
+	};
+
+	qce_sec: qce-secure-context {
+		compatible = "qcom,qcedev,context-bank";
+		iommus = <&apps_smmu 0x593 0>, <&apps_smmu 0x59c 0>,
+			 <&apps_smmu 0x59d 0>, <&apps_smmu 0x59e 0>;
+		qcom,iommu-vmid = <9>;
+		qcom,secure-context-bank;
 	};
 };
