@@ -294,7 +294,9 @@ static int qce_supplier(struct device *dev, const char *prop, int index,
 	device_lock(supplier);
 	if (!device_is_bound(supplier))
 		goto out;
-	if (vmid && !munch_secure_domain(supplier, vmid)) {
+	if ((vmid && !munch_secure_domain(supplier, vmid)) ||
+	    (of_device_is_compatible(supplier->of_node, "qcom,kgsl-3d0") &&
+	     !munch_gpu_ready(supplier))) {
 		ret = -EPERM;
 		goto out;
 	}
@@ -314,34 +316,18 @@ out:
 static int qce_check_playback(struct device *dev)
 {
 	const int venus_sde[] = { MUNCH_BITSTREAM, MUNCH_PIXEL, MUNCH_NON_PIXEL, MUNCH_PIXEL };
-	struct platform_device *gpu;
-	struct device_node *np;
-	struct iommu_domain *domain;
 	unsigned int i;
 	int ret;
 
+	if (!munch_ion_ready())
+		return -ENODEV;
 	for (i = 0; i < ARRAY_SIZE(venus_sde); i++) {
 		ret = qce_supplier(dev, "qcom,playback-banks", i, venus_sde[i], NULL);
 		if (ret)
 			return ret;
 	}
 	/* KGSL binds the GPU itself and explicitly attaches the SID 2 child. */
-	ret = qce_supplier(dev, "qcom,playback-gpu", 0, 0, NULL);
-	if (ret)
-		return ret;
-	np = of_parse_phandle(dev->of_node, "qcom,playback-banks", i);
-	if (!np)
-		return -EINVAL;
-	gpu = of_find_device_by_node(np);
-	of_node_put(np);
-	if (!gpu)
-		return -ENODEV;
-	domain = iommu_get_domain_for_dev(&gpu->dev);
-	if (!domain || iommu_is_dma_domain(domain) ||
-	    !munch_secure_domain(&gpu->dev, MUNCH_PIXEL))
-		ret = -ENODEV;
-	put_device(&gpu->dev);
-	return ret;
+	return qce_supplier(dev, "qcom,playback-gpu", 0, 0, NULL);
 }
 
 static int qce_probe(struct platform_device *pdev)

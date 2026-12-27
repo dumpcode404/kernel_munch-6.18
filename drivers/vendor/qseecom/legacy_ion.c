@@ -136,3 +136,10 @@ static struct miscdevice ion_dev = {
 	.fops = &ion_fops,
 };
 module_misc_device(ion_dev);
+
+#ifdef CONFIG_MUNCH_SECURE_PLAYBACK
+bool munch_ion_ready(void)
+{
+	return !IS_ERR_OR_NULL(ion_dev.this_device);
+}
+#endif

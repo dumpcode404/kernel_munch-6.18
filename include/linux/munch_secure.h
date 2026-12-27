@@ -21,7 +21,8 @@ int hyp_assign_phys(phys_addr_t addr, u64 size, const int *src, int nsrc,
 /* -EADDRNOTAVAIL means the entire backing allocation must be retained. */
 int hyp_assign_table(struct sg_table *table, const int *src, int nsrc,
 		     const int *dst, const int *perm, int ndst);
-
+bool munch_ion_ready(void);
+bool munch_gpu_ready(struct device *dev);
 #endif
 
 struct sg_table *munch_pixel_sg(struct dma_buf *buf, struct device *gpu);

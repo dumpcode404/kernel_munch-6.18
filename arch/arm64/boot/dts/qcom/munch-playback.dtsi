@@ -46,7 +46,7 @@
 		qcom,playback-gpu = <&msm_gpu>;
 		qcom,conflicts = <&crypto &cryptobam>;
 		qcom,playback-banks = <&vidc_secure_bitstream_cb &vidc_secure_pixel_cb
-				       &vidc_secure_non_pixel_cb &smmu_sde_sec &gfx3d_secure>;
+				       &vidc_secure_non_pixel_cb &smmu_sde_sec>;
 
 		qcom,qce-banks = <&qce_ns &qce_sec>;
 	};

@@ -18,7 +18,9 @@ config MUNCH_SECURE_PLAYBACK
 	default n
 	help
 	  Enable Kona protected ION, translation tables, video, display,
-	  GPU and the OEMCrypto QCE mapping interface together.
+	  GPU and the OEMCrypto QCE mapping interface together. The QCE
+	  device requires the matching munch overlay and active secure
+	  banks for all consumers. Leave disabled on other boards.
 
 config MUNCH_QSEECOM
 	bool "Munch legacy ION and QSEECOM"

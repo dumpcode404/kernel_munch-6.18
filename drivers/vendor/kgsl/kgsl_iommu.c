@@ -1510,6 +1510,21 @@ static int _init_global_pt(struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 	return 0;
 }
 
+#ifdef CONFIG_MUNCH_SECURE_PLAYBACK
+/* The caller holds the bound GPU's device lock. */
+bool munch_gpu_ready(struct device *dev)
+{
+	struct kgsl_device *device = dev_get_drvdata(dev);
+	struct kgsl_iommu_context *ctx;
+
+	if (!device || !kgsl_mmu_is_secured(&device->mmu))
+		return false;
+	ctx = &KGSL_IOMMU_PRIV(device)->ctx[KGSL_IOMMU_CONTEXT_SECURE];
+	return ctx->base_domain && iommu_get_domain_for_dev(ctx->dev) == ctx->base_domain &&
+	       munch_secure_domain(ctx->dev, MUNCH_PIXEL);
+}
+#endif
+
 static int _init_secure_pt(struct kgsl_mmu *mmu, struct kgsl_pagetable *pt)
 {
 	struct kgsl_iommu_context *ctx = &_IOMMU_PRIV(mmu)->ctx[KGSL_IOMMU_CONTEXT_SECURE];
@@ -1721,6 +1736,12 @@ static int kgsl_iommu_init(struct kgsl_mmu *mmu)
 		mmu->securepagetable = NULL;
 	} else if (mmu->securepagetable == NULL) {
 		status = -ENOMEM;
+	}
+	if (IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) && status) {
+		/* Leave the working user context intact. QCE requires both. */
+		dev_err(device->dev, "KGSL protected bank unavailable: %d\n", status);
+		mmu->secured = false;
+		return 0;
 	}
 
 done:
@@ -2677,9 +2698,10 @@ static int _kgsl_iommu_cb_probe(struct kgsl_device *device,
 	if (ctx->id == KGSL_IOMMU_CONTEXT_SECURE) {
 		if (!IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK))
 			return 0;
-		if (!pdev)
-			return -EPROBE_DEFER;
-		device->mmu.secured = true;
+		if (!pdev) {
+			dev_err(device->dev, "KGSL protected device missing\n");
+			return 0;
+		}
 	}
 
 	ctx->kgsldev = device;
@@ -2697,7 +2719,18 @@ static int _kgsl_iommu_cb_probe(struct kgsl_device *device,
 	/* adreno-smmu fills this in when the context bank is set up for the device */
 	dev_set_drvdata(ctx->dev, &ctx->smmu_priv);
 
-	of_dma_configure(ctx->dev, node, true);
+	if (IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) && ctx->id == KGSL_IOMMU_CONTEXT_SECURE) {
+		int ret = of_dma_configure(ctx->dev, node, true);
+
+		if (ret || !munch_secure_domain(ctx->dev, MUNCH_PIXEL)) {
+			dev_err(ctx->dev, "KGSL protected DMA configuration failed: %d\n",
+				ret ?: -ENODEV);
+			return 0;
+		}
+		device->mmu.secured = true;
+	} else {
+		of_dma_configure(ctx->dev, node, true);
+	}
 	return 0;
 }
 
