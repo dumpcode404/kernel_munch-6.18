@@ -138,6 +138,34 @@ bool munch_secure_buffer(struct dma_buf *buf, enum munch_vmid vmid)
 	return buf && buf->ops == &cp_ops && ((struct cp_buffer *)buf->priv)->vmid == vmid;
 }
 
+/*
+ * KGSL allocates GPU virtual addresses itself in an unmanaged domain.
+ * Return a private physical SG list, never a second DMA API mapping.
+ * The importer holds the dma-buf reference through the final GPU unmap.
+ */
+struct sg_table *munch_pixel_sg(struct dma_buf *buf, struct device *gpu)
+{
+	struct cp_buffer *b;
+	struct sg_table *sg;
+	int ret;
+
+	if (!munch_secure_buffer(buf, MUNCH_PIXEL) || !gpu ||
+	    !of_device_is_compatible(gpu->of_node, "qcom,smmu-kgsl-cb") ||
+	    !munch_secure_domain(gpu, MUNCH_PIXEL) ||
+	    iommu_is_dma_domain(iommu_get_domain_for_dev(gpu)))
+		return ERR_PTR(-EPERM);
+	b = buf->priv;
+	sg = kzalloc(sizeof(*sg), GFP_KERNEL);
+	if (!sg)
+		return ERR_PTR(-ENOMEM);
+	ret = sg_alloc_table_from_pages(sg, b->pages, b->nr, 0, buf->size, GFP_KERNEL);
+	if (ret) {
+		kfree(sg);
+		return ERR_PTR(ret);
+	}
+	return sg;
+}
+
 /* Prefer long runs to keep the number of sleeping SCM calls bounded in practice. */
 static int cp_alloc_pages(struct cp_buffer *b, unsigned int nr)
 {

@@ -21,6 +21,7 @@ int hyp_assign_phys(phys_addr_t addr, u64 size, const int *src, int nsrc,
 int hyp_assign_table(struct sg_table *table, const int *src, int nsrc,
 		     const int *dst, const int *perm, int ndst);
 
+struct sg_table *munch_pixel_sg(struct dma_buf *buf, struct device *gpu);
 bool munch_secure_domain(struct device *dev, enum munch_vmid vmid);
 struct dma_buf *munch_alloc_secure(size_t size, enum munch_vmid vmid);
 bool munch_secure_buffer(struct dma_buf *buf, enum munch_vmid vmid);
