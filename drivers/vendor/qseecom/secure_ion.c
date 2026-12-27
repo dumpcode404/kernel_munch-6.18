@@ -54,7 +54,7 @@ static int cp_attach(struct dma_buf *buf, struct dma_buf_attachment *a)
 	struct iommu_domain *domain = iommu_get_domain_for_dev(a->dev);
 	u32 vmid;
 
-	if (!domain || !iommu_is_dma_domain(domain) ||
+	if (!domain || !iommu_is_dma_domain(domain) || !munch_secure_domain(a->dev, b->vmid) ||
 	    of_property_read_u32(np, "qcom,iommu-vmid", &vmid) || vmid != b->vmid)
 		return -EPERM;
 	if (of_device_is_compatible(np, "qcom,msm-vidc,context-bank") ||
