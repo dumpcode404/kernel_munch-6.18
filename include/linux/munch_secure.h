@@ -15,11 +15,14 @@ enum munch_vmid {
 	MUNCH_NON_PIXEL = 11,
 };
 
+#ifdef CONFIG_MUNCH_SECURE_PLAYBACK
 int hyp_assign_phys(phys_addr_t addr, u64 size, const int *src, int nsrc,
 		    const int *dst, const int *perm, int ndst);
 /* -EADDRNOTAVAIL means the entire backing allocation must be retained. */
 int hyp_assign_table(struct sg_table *table, const int *src, int nsrc,
 		     const int *dst, const int *perm, int ndst);
+
+#endif
 
 struct sg_table *munch_pixel_sg(struct dma_buf *buf, struct device *gpu);
 bool munch_secure_domain(struct device *dev, enum munch_vmid vmid);
