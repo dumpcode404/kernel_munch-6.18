@@ -12,7 +12,7 @@ config MSM_ADSPRPC
 
 config MUNCH_SECURE_PLAYBACK
 	bool "Protected video playback on Xiaomi munch"
-	depends on MUNCH_QSEECOM && ARM_SMMU_QCOM && ARM64_4K_PAGES
+	depends on MUNCH_QSEECOM && ARM_SMMU=y && ARM_SMMU_QCOM=y && ARM64_4K_PAGES
 	depends on MSM_VIDC_V4L2=y && QCOM_SDE_DISPLAY=y && QCOM_KGSL_IOMMU
 	depends on QCOM_KGSL=y && !QCOM_KGSL_USE_SHMEM && CRYPTO_DEV_QCE=n
 	default n
