@@ -264,7 +264,7 @@ static int qce_bank_probe(struct device *dev)
 	bool secure = of_property_read_bool(dev->of_node, "qcom,secure-context-bank");
 	int ret;
 
-	if (!domain || !iommu_is_dma_domain(domain))
+	if (!domain || domain->type != IOMMU_DOMAIN_DMA)
 		return -ENODEV;
 	if (secure != munch_secure_domain(dev, MUNCH_BITSTREAM))
 		return -EPERM;

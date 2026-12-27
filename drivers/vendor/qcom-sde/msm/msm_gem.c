@@ -33,7 +33,7 @@ static void msm_gem_vunmap_locked(struct drm_gem_object *obj);
 
 static bool msm_cp_pixel(struct drm_gem_object *obj)
 {
-	return IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) && obj->import_attach &&
+	return IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) && !IS_ERR_OR_NULL(obj->import_attach) &&
 	       munch_secure_buffer(obj->import_attach->dmabuf, MUNCH_PIXEL);
 }
 

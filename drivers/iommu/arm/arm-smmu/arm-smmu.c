@@ -752,7 +752,9 @@ bool munch_secure_domain(struct device *dev, enum munch_vmid vmid)
 	struct iommu_domain *domain = iommu_get_domain_for_dev(dev);
 	struct cvp_pt_pool *p;
 
-	if (!domain || domain->ops != arm_smmu_ops.default_domain_ops ||
+	/* Reclaim must not race a DMA flush queue still holding translations. */
+	if (!domain || domain->type == IOMMU_DOMAIN_DMA_FQ ||
+	    domain->ops != arm_smmu_ops.default_domain_ops ||
 	    vmid < MUNCH_BITSTREAM || vmid > MUNCH_NON_PIXEL)
 		return false;
 	p = to_smmu_domain(domain)->cvp_pt;

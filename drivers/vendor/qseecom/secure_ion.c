@@ -42,9 +42,13 @@ static void cp_destroy(struct cp_buffer *b, bool owned)
 
 static void cp_release(struct dma_buf *buf)
 {
+	static unsigned long reclaimed;
 	struct cp_buffer *b = buf->priv;
+	int ret = cp_transfer(b, false);
 
-	cp_destroy(b, !cp_transfer(b, false));
+	if (!ret && !test_and_set_bit(b->vmid, &reclaimed))
+		pr_info("munch-cp: first reclaim from VMID %d\n", b->vmid);
+	cp_destroy(b, !ret);
 }
 
 static int cp_attach(struct dma_buf *buf, struct dma_buf_attachment *a)
@@ -82,8 +86,18 @@ static struct sg_table *cp_map(struct dma_buf_attachment *a, enum dma_data_direc
 	ret = dma_map_sgtable(a->dev, sg, dir, DMA_ATTR_SKIP_CPU_SYNC);
 	if (ret)
 		goto free_sg;
-	if (sg->nents == 1 && sg_dma_len(sg->sgl) == a->dmabuf->size)
+	if (sg->nents == 1 && sg_dma_len(sg->sgl) == a->dmabuf->size) {
+		static unsigned long mapped;
+		unsigned int bit = b->vmid;
+
+		if (of_device_is_compatible(a->dev->of_node, "qcom,smmu_sde_sec"))
+			bit = 0;
+		else if (of_device_is_compatible(a->dev->of_node, "qcom,qcedev,context-bank"))
+			bit = 1;
+		if (!test_and_set_bit(bit, &mapped))
+			dev_info(a->dev, "first protected DMA mapping VMID=%d\n", b->vmid);
 		return sg;
+	}
 	dma_unmap_sgtable(a->dev, sg, dir, DMA_ATTR_SKIP_CPU_SYNC);
 	ret = -ERANGE;
 free_sg:
