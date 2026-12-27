@@ -5,6 +5,7 @@
 #include <linux/file.h>
 #include <linux/miscdevice.h>
 #include <linux/module.h>
+#include <linux/munch_secure.h>
 #include "ion.h"
 #include "msm_ion.h"
 
@@ -16,6 +17,9 @@ static const struct ion_heap_data heaps[] = {
 	{ "adsp", ION_HEAP_TYPE_DMA, ION_ADSP_HEAP_ID },
 	{ "camera", ION_HEAP_TYPE_CAMERA, ION_CAMERA_HEAP_ID },
 	{ "qsecom_ta", ION_HEAP_TYPE_DMA, ION_QSECOM_TA_HEAP_ID },
+#ifdef CONFIG_MUNCH_SECURE_PLAYBACK
+	{ "secure_heap", ION_HEAP_TYPE_SYSTEM_SECURE, ION_SECURE_HEAP_ID },
+#endif
 };
 
 static int ion_alloc_legacy(void __user *arg)
@@ -30,14 +34,31 @@ static int ion_alloc_legacy(void __user *arg)
 		return -EFAULT;
 	if (!a.len || a.len > SIZE_MAX - (PAGE_SIZE - 1))
 		return -EINVAL;
-	if (a.flags & (ION_FLAG_SECURE | ION_FLAGS_CP_MASK))
-		return -EOPNOTSUPP;
+	if (a.flags & (ION_FLAG_SECURE | ION_FLAGS_CP_MASK)) {
+		u32 cp = a.flags & ION_FLAGS_CP_MASK;
+
+		if (!IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) ||
+		    !(a.heap_id_mask & BIT(ION_SECURE_HEAP_ID)) ||
+		    (a.flags & ~(ION_FLAG_SECURE | ION_FLAG_CACHED | ION_FLAG_ALLOW_NON_CONTIG |
+				 ION_FLAG_POOL_FORCE_ALLOC | ION_FLAG_CP_BITSTREAM |
+				 ION_FLAG_CP_PIXEL | ION_FLAG_CP_NON_PIXEL)))
+			return -EOPNOTSUPP;
+		if (!is_power_of_2(cp))
+			return -EINVAL;
+		buf = munch_alloc_secure(a.len, MUNCH_BITSTREAM + __ffs(cp) -
+					 __ffs(ION_FLAG_CP_BITSTREAM));
+		if (IS_ERR(buf))
+			return PTR_ERR(buf);
+		goto install;
+	}
 
 	for (i = 0; i < ARRAY_SIZE(heaps); i++) {
 		const char *name = heaps[i].name;
 
 		if (!(a.heap_id_mask & BIT(heaps[i].heap_id)))
 			continue;
+		if (heaps[i].heap_id == ION_SECURE_HEAP_ID)
+			return -EINVAL;
 		/* Non-secure camera buffers use ordinary page-backed memory. */
 		if (heaps[i].heap_id == ION_SYSTEM_HEAP_ID ||
 		    heaps[i].heap_id == ION_CAMERA_HEAP_ID)
@@ -51,21 +72,24 @@ static int ion_alloc_legacy(void __user *arg)
 			ret = PTR_ERR(buf);
 			continue;
 		}
-		fd = get_unused_fd_flags(O_CLOEXEC);
-		if (fd < 0) {
-			dma_buf_put(buf);
-			return fd;
-		}
-		a.fd = fd;
-		if (copy_to_user(arg, &a, sizeof(a))) {
-			put_unused_fd(fd);
-			dma_buf_put(buf);
-			return -EFAULT;
-		}
-		fd_install(fd, buf->file);
-		return 0;
+		goto install;
 	}
 	return ret;
+
+install:
+	fd = get_unused_fd_flags(O_CLOEXEC);
+	if (fd < 0) {
+		dma_buf_put(buf);
+		return fd;
+	}
+	a.fd = fd;
+	if (copy_to_user(arg, &a, sizeof(a))) {
+		put_unused_fd(fd);
+		dma_buf_put(buf);
+		return -EFAULT;
+	}
+	fd_install(fd, buf->file);
+	return 0;
 }
 
 static long ion_ioctl(struct file *file, unsigned int cmd, unsigned long addr)
