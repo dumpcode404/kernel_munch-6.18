@@ -22,6 +22,15 @@ config MUNCH_SECURE_PLAYBACK
 	  device requires the matching munch overlay and active secure
 	  banks for all consumers. Leave disabled on other boards.
 
+config MILLET
+	bool "Reports about frozen apps for Xiaomi HyperOS"
+	depends on NET && INET && IPV6=y && NETFILTER && CGROUPS && FREEZER
+	depends on ANDROID_BINDER_IPC && ANDROID_VENDOR_HOOKS
+	help
+	  HyperOS freezes cached apps and expects the kernel to report binder
+	  calls, fatal signals and TCP packets for them over netlink, so that
+	  it can thaw them in time. Does nothing on other ROMs.
+
 config MUNCH_QSEECOM
 	bool "Munch legacy ION and QSEECOM"
 	depends on ARM64 && QCOM_SCM=y && DMABUF_HEAPS_SYSTEM=y && DMABUF_HEAPS_CMA=y
