@@ -63,6 +63,10 @@ static int ion_alloc_legacy(void __user *arg)
 		if (heaps[i].heap_id == ION_SYSTEM_HEAP_ID ||
 		    heaps[i].heap_id == ION_CAMERA_HEAP_ID)
 			name = a.flags & ION_FLAG_CACHED ? "system" : "system-uncached";
+		if (IS_ENABLED(CONFIG_MUNCH_SECURE_PLAYBACK) &&
+		    heaps[i].heap_id == ION_QSECOM_HEAP_ID &&
+		    !(a.flags & ION_FLAG_CACHED))
+			name = "qsecom-uncached";
 		heap = dma_heap_find(name);
 		if (!heap)
 			continue;
