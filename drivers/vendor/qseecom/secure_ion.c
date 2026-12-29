@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 #include <linux/dma-buf.h>
+#include <linux/dma-map-ops.h>
 #include <linux/dma-mapping.h>
 #include <linux/firmware/qcom/qcom_scm.h>
 #include <linux/iommu.h>
@@ -203,6 +204,8 @@ static int cp_alloc_pages(struct cp_buffer *b, unsigned int nr)
 			order = order > 4 ? 4 : 0;
 			continue;
 		}
+		/* No dirty line may be written back over the protected data later. */
+		arch_dma_prep_coherent(page, PAGE_SIZE << order);
 		if (order)
 			split_page(page, order);
 		for (i = 0; i < BIT(order); i++)
