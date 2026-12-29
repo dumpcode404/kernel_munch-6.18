@@ -157,6 +157,20 @@ static int bcl_add_attr(struct device *dev, struct bcl_sensor *sensor)
 	return devm_add_action_or_reset(dev, bcl_remove_attr, sensor);
 }
 
+/* The bootloader leaves other current limits than the stock overlay asks for. */
+static int bcl_set_ibat_threshold(struct thermal_trip *trip, void *data)
+{
+	struct bcl_sensor *sensor = data;
+	unsigned int reg = sensor->id == BCL_IBAT_LVL0 ? BCL_IBAT_HIGH :
+							 BCL_IBAT_TOO_HIGH;
+	int val = trip->temperature * 2000 / BCL_IBAT_STEP_UA;
+
+	if (val <= 0 || val > U8_MAX)
+		return -EINVAL;
+
+	return regmap_write(sensor->map, sensor->base + reg, val);
+}
+
 static irqreturn_t bcl_irq_thread(int irq, void *data)
 {
 	struct bcl_sensor *sensor = data;
@@ -188,7 +202,7 @@ static int bcl_probe(struct platform_device *pdev)
 	if (!sensors)
 		return -ENOMEM;
 
-	/* Enable monitoring and the stock IADC filter. Preserve all thresholds. */
+	/* Enable monitoring and the stock IADC filter. */
 	ret = regmap_update_bits(map, base + BCL_MONITOR_EN, BIT(7), BIT(7));
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot enable BCL\n");
@@ -213,6 +227,15 @@ static int bcl_probe(struct platform_device *pdev)
 				continue;
 			return dev_err_probe(dev, PTR_ERR(sensor->tz),
 					     "cannot register BCL sensor %d\n", i);
+		}
+
+		if (i < BCL_VBAT_LVL0) {
+			ret = thermal_zone_for_each_trip(sensor->tz,
+							 bcl_set_ibat_threshold,
+							 sensor);
+			if (ret)
+				return dev_err_probe(dev, ret,
+						     "cannot set current limit %d\n", i);
 		}
 
 		ret = bcl_add_attr(dev, sensor);
