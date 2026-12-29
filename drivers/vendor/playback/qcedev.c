@@ -101,12 +101,13 @@ static int qce_map_one(struct qce_file *ctx, int fd, u32 offset, u32 size, u64 *
 	unsigned long flags = 0;
 	int ret;
 
-	if (fd < 0 || !size)
+	/* As in msm-4.19, size counts from the start of the buffer. */
+	if (fd < 0 || offset >= size)
 		return -EINVAL;
 	buf = dma_buf_get(fd);
 	if (IS_ERR(buf))
 		return PTR_ERR(buf);
-	if (buf->size > U32_MAX || offset >= buf->size || size > buf->size - offset) {
+	if (buf->size > U32_MAX || size > buf->size) {
 		ret = -ERANGE;
 		goto put;
 	}
