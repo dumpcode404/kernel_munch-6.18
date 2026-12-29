@@ -140,6 +140,14 @@ config LEDS_QPNP_FLASH_V2
 	  The downstream flash LED driver. The camera stack drives it through
 	  LED triggers, user space through /sys/class/leds/led:*.
 
+config MSM_PERFORMANCE
+	bool "CPU frequency requests of the Qualcomm perf HAL"
+	depends on CPU_FREQ
+	help
+	  Provide cpu_min_freq and cpu_max_freq of the msm_performance module
+	  from msm-4.19. The vendor perf HAL uses them to raise the speed for
+	  a short time, for example while an app starts.
+
 config MSM_RUN_QUEUE_STATS
 	bool "rq-stats/def_timer_ms in sysfs (msm-4.19 ABI)"
 	help

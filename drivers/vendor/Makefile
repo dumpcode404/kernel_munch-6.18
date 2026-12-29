@@ -26,6 +26,7 @@ obj-y						+= nfc/nq-nci/
 obj-y						+= power/qcom/ power/ti/
 obj-y						+= usbpd/
 obj-$(CONFIG_QCOM_ABL_DT_FIXUP)			+= soc/abl_dt_fixup.o
+obj-$(CONFIG_MSM_PERFORMANCE)			+= soc/msm_performance.o
 obj-$(CONFIG_MSM_RUN_QUEUE_STATS)		+= soc/rq_stats.o
 obj-$(CONFIG_MSM_BUS_NODES)			+= soc/bus_nodes.o
 obj-$(CONFIG_MSM_SMP2P_SLEEPSTATE)	+= soc/smp2p_sleepstate.o
