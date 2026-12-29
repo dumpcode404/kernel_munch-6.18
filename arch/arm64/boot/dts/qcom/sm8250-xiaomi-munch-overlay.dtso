@@ -1375,3 +1375,5 @@
 #ifdef MUNCH_SECURE_PLAYBACK
 #include "munch-playback.dtsi"
 #endif
+
+#include "munch-bcl.dtsi"
