@@ -25,9 +25,12 @@ int hyp_assign_phys(phys_addr_t addr, u64 size, const int *src, int nsrc,
 			return -EINVAL;
 		owners |= BIT_ULL(src[i]);
 	}
-	/* qcom_scm_assign_mem builds the destination mask in an int. */
+	/*
+	 * FastRPC gives memory to VMID 37. qcom_scm_assign_mem() cuts the mask
+	 * it returns in owners to an int, but nothing here reads it afterwards.
+	 */
 	for (i = 0; i < ndst; ++i) {
-		if ((unsigned int)dst[i] >= 32 || !perm[i] ||
+		if ((unsigned int)dst[i] >= 64 || !perm[i] ||
 		    (perm[i] & ~QCOM_SCM_PERM_RWX))
 			return -EINVAL;
 		perms[i].vmid = dst[i];
