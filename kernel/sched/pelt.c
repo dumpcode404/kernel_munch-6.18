@@ -518,11 +518,18 @@ bool update_other_load_avgs(struct rq *rq)
 		update_irq_load_avg(rq, 0);
 }
 
-__read_mostly unsigned int sched_pelt_lshift;
+/*
+ * Default to the fastest PELT ramp (multiplier 4, lshift 2): with
+ * the stock multiplier of 1, utilization signals react too slowly
+ * for interactive workloads on this device and schedutil/EAS keep
+ * frequencies and placement low after wakeups. Userspace can still
+ * lower it through the sysctl below.
+ */
+__read_mostly unsigned int sched_pelt_lshift = 2;
 
 #ifdef CONFIG_SYSCTL
 #include <trace/hooks/sched.h>
-static unsigned int sysctl_sched_pelt_multiplier = 1;
+static unsigned int sysctl_sched_pelt_multiplier = 4;
 
 static int sched_pelt_multiplier(const struct ctl_table *table, int write, void *buffer,
 			  size_t *lenp, loff_t *ppos)

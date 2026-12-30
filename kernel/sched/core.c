@@ -10672,6 +10672,31 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 	if (req.ret)
 		return req.ret;
 
+	/*
+	 * MIUI/HyperOS userspace leaves the top-app and foreground
+	 * uclamp.min at 0, so interactive tasks get no utilization
+	 * floor and schedutil/EAS treat them like background work,
+	 * which is visibly less smooth than the tuned 4.19 stack.
+	 * Enforce a modest floor for those groups; larger values
+	 * written by userspace are kept as-is.
+	 */
+	if (clamp_id == UCLAMP_MIN) {
+		const char *name = of_css(of)->cgroup->kn->name;
+		unsigned int floor = 0;
+
+		if (!strcmp(name, "top-app"))
+			floor = SCHED_CAPACITY_SCALE / 10;
+		else if (!strcmp(name, "foreground"))
+			floor = SCHED_CAPACITY_SCALE / 20;
+
+		if (floor && req.util < floor) {
+			req.util = floor;
+			req.percent = DIV_ROUND_CLOSEST_ULL(
+				(u64)floor * UCLAMP_PERCENT_SCALE,
+				SCHED_CAPACITY_SCALE);
+		}
+	}
+
 	sched_uclamp_enable();
 
 	guard(mutex)(&uclamp_mutex);
