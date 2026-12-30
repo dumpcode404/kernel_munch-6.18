@@ -17,6 +17,7 @@
 struct schedtune {
 	struct cgroup_subsys_state css;
 	unsigned int boost;
+	bool boost_written;
 };
 
 static struct schedtune root_schedtune;
@@ -63,6 +64,7 @@ static int boost_write(struct cgroup_subsys_state *css, struct cftype *cft,
 
 	if (boost)
 		sched_uclamp_enable();
+	css_st(css)->boost_written = true;
 	WRITE_ONCE(css_st(css)->boost, boost);
 	return 0;
 }
@@ -78,6 +80,23 @@ schedtune_css_alloc(struct cgroup_subsys_state *parent)
 
 	st = kzalloc(sizeof(*st), GFP_KERNEL);
 	return st ? &st->css : ERR_PTR(-ENOMEM);
+}
+
+/*
+ * MIUI/HyperOS never writes schedtune.boost, so top-app tasks get no
+ * utilization floor from it. Default the top-app group to a 10% boost,
+ * matching the uclamp assist floor, until userspace writes its own.
+ */
+static int schedtune_css_online(struct cgroup_subsys_state *css)
+{
+	struct schedtune *st = css_st(css);
+	const char *name = css->cgroup->kn->name;
+
+	if (!st->boost_written && name && !strcmp(name, "top-app")) {
+		sched_uclamp_enable();
+		WRITE_ONCE(st->boost, 10);
+	}
+	return 0;
 }
 
 static void schedtune_css_free(struct cgroup_subsys_state *css)
@@ -96,6 +115,7 @@ static struct cftype schedtune_files[] = {
 
 struct cgroup_subsys schedtune_cgrp_subsys = {
 	.css_alloc	= schedtune_css_alloc,
+	.css_online	= schedtune_css_online,
 	.css_free	= schedtune_css_free,
 	.legacy_cftypes	= schedtune_files,
 	.early_init	= true,
