@@ -736,10 +736,16 @@ void elevator_set_default(struct request_queue *q)
 	 * scheduler cut CPDT sequential read from ~768 MB/s to
 	 * ~224 MB/s and random read from ~17 MB/s to ~6 MB/s
 	 * (measured A/B on device). The 4.19 E404 stack likewise
-	 * keeps BFQ off and uses SSG; until SSG is ported, "none"
-	 * is the fast default and BFQ stays available for manual
-	 * switching through sysfs.
+	 * keeps BFQ off. "none" is the fast default and BFQ stays
+	 * available for manual switching through sysfs.
+	 *
+	 * Also default iostats off (per-request accounting overhead
+	 * on the fast path) and rq_affinity=2 (complete on the
+	 * submitting CPU). Both stay writable through sysfs.
 	 */
+	q->limits.features &= ~BLK_FEAT_IO_STAT;
+	blk_queue_flag_set(QUEUE_FLAG_SAME_COMP, q);
+	blk_queue_flag_set(QUEUE_FLAG_SAME_FORCE, q);
 }
 
 void elevator_set_none(struct request_queue *q)
