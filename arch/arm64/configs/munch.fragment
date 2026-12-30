@@ -595,3 +595,9 @@ CONFIG_NET_SCH_FQ=y
 # Xiaomi HyperOS Millet freezer monitor (cmillet); compiled in but
 # only activates at runtime on the MIUI/HyperOS flash variant
 # (e404_args=dtbo_oem), inert on AOSP/CLO.
+CONFIG_MILLET=y
+
+# LRNG v60 (smuellerDD) drop-in random replacement, same
+# continuous-compression setting as the E404 4.19 kernel.
+CONFIG_LRNG=y
+CONFIG_LRNG_CONTINUOUS_COMPRESSION_DISABLED=y
