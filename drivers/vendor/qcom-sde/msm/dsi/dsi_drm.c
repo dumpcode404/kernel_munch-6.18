@@ -770,13 +770,14 @@ static bool dsi_selinux_type_exists(const char *context)
 }
 
 /*
- * The system of MIUI and HyperOS wants the panel size in 0.1 mm, AOSP in mm.
- * The loaded policy tells them apart. Before that every name is accepted,
- * so a name that no policy has must be refused.
+ * The vendor image of MIUI and HyperOS wants the panel size in 0.1 mm, also
+ * under another system like One UI. AOSP wants mm. The loaded policy tells
+ * them apart, so look for a type of that vendor image. Before that every name
+ * is accepted, so a name that no policy has must be refused.
  */
-static bool dsi_system_is_miui(void)
+static bool dsi_vendor_is_miui(void)
 {
-	return dsi_selinux_type_exists("u:object_r:fs_sys_miui:s0") &&
+	return dsi_selinux_type_exists("u:object_r:hal_mtdservice_default:s0") &&
 	       !dsi_selinux_type_exists("u:object_r:munch_no_such_type:s0");
 }
 
@@ -805,7 +806,7 @@ enum drm_connector_status dsi_conn_detect(struct drm_connector *conn,
 	else
 		status = connector_status_connected;
 
-	if (dsi_system_is_miui()) {
+	if (dsi_vendor_is_miui()) {
 		info.width_mm *= 10;
 		info.height_mm *= 10;
 	}
