@@ -1770,12 +1770,66 @@ static const struct {
 	const char *name;
 	unsigned int cap_pct;
 	unsigned int floor_pct;
+	unsigned int latency_sensitive;
+	u64 cpu_shares;
 } uclamp_assist_caps[] = {
-	{ "top-app",		0,	10 },
-	{ "foreground",		70,	5 },
-	{ "system-background",	30,	0 },
-	{ "background",		20,	0 },
+	{ "top-app",		0,	10,	1,	20480 },
+	{ "rt",			0,	0,	0,	12288 },
+	{ "nnapi-hal",		0,	0,	0,	10240 },
+	{ "foreground",		70,	5,	0,	12288 },
+	{ "display",		0,	0,	1,	16384 },
+	{ "audio-app",		0,	0,	1,	8192 },
+	{ "camera-daemon",	0,	0,	0,	10240 },
+	{ "system",		0,	0,	0,	10240 },
+	{ "dex2oat",		20,	0,	0,	512 },
+	{ "background",		20,	0,	0,	1024 },
+	{ "system-background",	30,	0,	0,	1024 },
 };
+
+/*
+ * cpu.shares / latency_sensitive pinning, as in the 4.19 E404
+ * uclamp assist: userspace (task_profiles.json / init) writes its
+ * own shares after boot and would override the weights above, so
+ * writes to an assist group's shares are replaced by the table
+ * value, and latency_sensitive writes are forced to the table.
+ */
+static bool uclamp_assist_shares(struct cgroup_subsys_state *css,
+				 u64 *shareval)
+{
+	int i;
+
+	if (!css->cgroup || !css->cgroup->kn)
+		return false;
+
+	for (i = 0; i < ARRAY_SIZE(uclamp_assist_caps); i++) {
+		if (!strcmp(css->cgroup->kn->name,
+			    uclamp_assist_caps[i].name)) {
+			*shareval = uclamp_assist_caps[i].cpu_shares;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static bool uclamp_assist_latency(struct cgroup_subsys_state *css,
+				  unsigned int *ls)
+{
+	int i;
+
+	if (!css->cgroup || !css->cgroup->kn)
+		return false;
+
+	for (i = 0; i < ARRAY_SIZE(uclamp_assist_caps); i++) {
+		if (!strcmp(css->cgroup->kn->name,
+			    uclamp_assist_caps[i].name)) {
+			*ls = uclamp_assist_caps[i].latency_sensitive;
+			return true;
+		}
+	}
+
+	return false;
+}
 
 static unsigned int uclamp_assist_value(struct task_group *tg, bool floor)
 {
@@ -10786,6 +10840,14 @@ static int cpu_uclamp_ls_write_u64(struct cgroup_subsys_state *css,
 
 	if (ls > 1)
 		return -EINVAL;
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	{
+		unsigned int assist_ls;
+
+		if (uclamp_assist_latency(css, &assist_ls))
+			ls = assist_ls;
+	}
+#endif
 	tg = css_tg(css);
 	tg->latency_sensitive = (unsigned int) ls;
 
@@ -10815,7 +10877,12 @@ static int cpu_shares_write_u64(struct cgroup_subsys_state *css,
 				struct cftype *cftype, u64 shareval)
 {
 	int ret;
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	u64 locked_shares;
 
+	if (uclamp_assist_shares(css, &locked_shares))
+		shareval = locked_shares;
+#endif
 	if (shareval > scale_load_down(ULONG_MAX))
 		shareval = MAX_SHARES;
 	ret = sched_group_set_shares(css_tg(css), scale_load(shareval));
