@@ -406,7 +406,6 @@ static int __noreturn sbalance_thread(void *data)
 		bd->cpu = cpu;
 	}
 
-	set_freezable();
 	while (1) {
 		sbalance_wait(poll_jiffies);
 		balance_irqs();
