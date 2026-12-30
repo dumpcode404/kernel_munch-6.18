@@ -1298,6 +1298,15 @@ int dsi_display_set_power(struct drm_connector *connector,
 		}
 		break;
 	case SDE_MODE_DPMS_OFF:
+		/* An OFF request can precede panel_disable after a failed first TX. */
+		mutex_lock(&display->panel->panel_lock);
+		if (mi_cfg->doze_wait_for_frame) {
+			mi_cfg->in_aod = false;
+			if (!atomic_read(&display->panel->esd_recovery_pending))
+				mi_cfg->unset_doze_brightness = DOZE_TO_NORMAL;
+		}
+		mutex_unlock(&display->panel->panel_lock);
+		return rc;
 	default:
 		return rc;
 	}
