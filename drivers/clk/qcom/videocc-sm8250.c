@@ -310,7 +310,7 @@ static struct gdsc mvs0c_gdsc = {
 	},
 	.cxcs = (unsigned int []){ 0xc34 },
 	.cxc_count = 1,
-	.flags = 0,
+	.flags = RETAIN_FF_ENABLE,
 	.pwrsts = PWRSTS_OFF_ON,
 };
 
@@ -332,7 +332,7 @@ static struct gdsc mvs0_gdsc = {
 	},
 	.cxcs = (unsigned int []){ 0xd34 },
 	.cxc_count = 1,
-	.flags = HW_CTRL_TRIGGER,
+	.flags = HW_CTRL_TRIGGER | RETAIN_FF_ENABLE,
 	.pwrsts = PWRSTS_OFF_ON,
 };
 
