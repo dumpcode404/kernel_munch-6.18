@@ -117,7 +117,7 @@ static int bal_irq_move_node_cmp(void *priv, struct list_head *lhs_p, struct lis
 
 static bool irq_is_movable(struct irq_desc *desc)
 {
-	return __irq_can_set_affinity(desc) &&
+	return irq_can_set_affinity(irq_desc_get_irq(desc)) &&
 	       !irqd_affinity_is_managed(&desc->irq_data) &&
 	       !irqd_is_setaffinity_pending(&desc->irq_data);
 }
@@ -136,7 +136,7 @@ static bool update_irq_data(struct bal_irq *bi)
 		raw_spin_unlock_irq(&desc->lock);
 		return false;
 	}
-	nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
+	nr = READ_ONCE(per_cpu(desc->kstat_irqs->cnt, cpu));
 	movable = irq_is_movable(desc);
 	if (movable)
 		cpumask_copy(&bi->affinity, desc->irq_common_data.affinity);
@@ -179,9 +179,9 @@ static int move_irq_to_cpu(struct bal_irq *bi, int cpu)
 
 	if (!ret) {
 		/* Keep both baselines until the IRQ fires again. */
-		bi->old_nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, prev_cpu));
+		bi->old_nr = READ_ONCE(per_cpu(desc->kstat_irqs->cnt, prev_cpu));
 		bi->target_cpu = cpu;
-		bi->target_nr = READ_ONCE(*per_cpu_ptr(desc->kstat_irqs, cpu));
+		bi->target_nr = READ_ONCE(per_cpu(desc->kstat_irqs->cnt, cpu));
 	}
 	raw_spin_unlock_irq(&desc->lock);
 
