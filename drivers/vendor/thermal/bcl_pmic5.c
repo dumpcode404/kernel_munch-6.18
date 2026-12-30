@@ -46,6 +46,7 @@ struct bcl_sensor {
 	struct thermal_zone_device *tz;
 	struct device_attribute attr;
 	atomic_t irq_count;
+	int last_vbat;
 };
 
 static int bcl_get_temp(struct thermal_zone_device *tz, int *temp)
@@ -69,15 +70,29 @@ static int bcl_get_temp(struct thermal_zone_device *tz, int *temp)
 
 		*temp = !!(val & BIT(sensor->id - BCL_LVL0));
 	} else if (sensor->id >= BCL_VBAT_LVL0) {
-		ret = regmap_read(sensor->map, sensor->base + BCL_VBAT_READ, &val);
-		if (ret)
-			return ret;
+		int tries;
+
+		/*
+		 * PM8150L VPH reads intermittently return no-reading;
+		 * retry, then fall back to the last valid sample like
+		 * the downstream driver instead of THERMAL_TEMP_INVALID,
+		 * which makes the zone unreadable (ENODATA) in sysfs.
+		 */
+		for (tries = 0; tries < 3; tries++) {
+			ret = regmap_read(sensor->map,
+					  sensor->base + BCL_VBAT_READ, &val);
+			if (ret)
+				return ret;
+			if (val && val != BCL_VBAT_NO_READING)
+				break;
+		}
 
 		/* The thermal core trips on rising values. Use negative mV. */
 		if (!val || val == BCL_VBAT_NO_READING)
-			*temp = THERMAL_TEMP_INVALID;
+			*temp = sensor->last_vbat;
 		else
-			*temp = -(int)(val * BCL_VBAT_STEP_UV / 1000);
+			*temp = sensor->last_vbat =
+				-(int)(val * BCL_VBAT_STEP_UV / 1000);
 	} else {
 		ret = regmap_read(sensor->map, sensor->base + BCL_IBAT_READ, &val);
 		if (ret)
