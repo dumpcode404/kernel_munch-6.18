@@ -90,7 +90,8 @@ schedtune_css_alloc(struct cgroup_subsys_state *parent)
 static int schedtune_css_online(struct cgroup_subsys_state *css)
 {
 	struct schedtune *st = css_st(css);
-	const char *name = css->cgroup->kn->name;
+	const char *name = css->cgroup && css->cgroup->kn ?
+			   css->cgroup->kn->name : NULL;
 
 	if (!st->boost_written && name && !strcmp(name, "top-app")) {
 		sched_uclamp_enable();

@@ -606,10 +606,10 @@ CONFIG_LRNG=y
 # CONFIG_SCHEDSTATS is not set
 
 # CASS wakeup placement, as in the E404 4.19 kernel.
-# CONFIG_SCHED_CASS is not set
+CONFIG_SCHED_CASS=y
 
 # Smoothness batch: input boost + SBalance, as in E404.
-# CONFIG_CPU_INPUT_BOOST is not set
-# CONFIG_IRQ_SBALANCE is not set
+CONFIG_CPU_INPUT_BOOST=y
+CONFIG_IRQ_SBALANCE=y
 CONFIG_IRQ_SBALANCE_POLL_MSEC=3000
 CONFIG_IRQ_SBALANCE_THRESH=1024
