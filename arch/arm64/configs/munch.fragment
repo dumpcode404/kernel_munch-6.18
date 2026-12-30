@@ -602,3 +602,7 @@ CONFIG_MILLET=y
 # the disabled setting in E404 was a 4.19 adaptation.
 # CONFIG_RANDOM_DEFAULT_IMPL is not set
 CONFIG_LRNG=y
+
+# Scheduler statistics accounting runs on every context switch;
+# nothing on the phone consumes it.
+# CONFIG_SCHEDSTATS is not set
