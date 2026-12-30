@@ -1758,22 +1758,26 @@ static void uclamp_update_util_min_rt_default(struct task_struct *p)
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
 /*
- * uclamp_max caps for the standard Android cgroup groups, ported from
- * the 404-fork uclamp assist experiment (percent of capacity). These
- * cap the group aggregate clamp in uclamp_tg_restrict(); top-app and
- * the min clamps are intentionally unchanged. A return of 0 means no
- * cap applies to the group.
+ * uclamp assist for the standard Android cgroup groups, ported from
+ * the 404-fork uclamp assist experiment (percent of capacity). The
+ * caps limit the group aggregate uclamp_max in uclamp_tg_restrict();
+ * the floors raise the effective uclamp_min of the interactive
+ * groups, whose cpu.uclamp.min MIUI/HyperOS userspace never writes
+ * (it stays at the 0 default, so a write-side floor alone never
+ * engages). A 0 means no cap/floor applies to the group.
  */
 static const struct {
 	const char *name;
 	unsigned int cap_pct;
+	unsigned int floor_pct;
 } uclamp_assist_caps[] = {
-	{ "foreground",		70 },
-	{ "system-background",	30 },
-	{ "background",		20 },
+	{ "top-app",		0,	10 },
+	{ "foreground",		70,	5 },
+	{ "system-background",	30,	0 },
+	{ "background",		20,	0 },
 };
 
-static unsigned int uclamp_assist_cap(struct task_group *tg)
+static unsigned int uclamp_assist_value(struct task_group *tg, bool floor)
 {
 	struct cgroup_subsys_state *css = &tg->css;
 	struct cgroup *cgrp = css->cgroup;
@@ -1785,9 +1789,13 @@ static unsigned int uclamp_assist_cap(struct task_group *tg)
 
 	name = cgrp->kn->name;
 	for (i = 0; i < ARRAY_SIZE(uclamp_assist_caps); i++) {
-		if (!strcmp(name, uclamp_assist_caps[i].name))
-			return uclamp_assist_caps[i].cap_pct *
-				SCHED_CAPACITY_SCALE / 100;
+		if (!strcmp(name, uclamp_assist_caps[i].name)) {
+			unsigned int pct = floor ?
+				uclamp_assist_caps[i].floor_pct :
+				uclamp_assist_caps[i].cap_pct;
+
+			return pct * SCHED_CAPACITY_SCALE / 100;
+		}
 	}
 
 	return 0;
@@ -1800,7 +1808,7 @@ uclamp_tg_restrict(struct task_struct *p, enum uclamp_id clamp_id)
 	/* Copy by value as we could modify it */
 	struct uclamp_se uc_req = p->uclamp_req[clamp_id];
 #ifdef CONFIG_UCLAMP_TASK_GROUP
-	unsigned int tg_min, tg_max, value, assist_cap;
+	unsigned int tg_min, tg_max, value, assist_cap, assist_floor;
 
 	/*
 	 * Tasks in autogroups or root task group will be
@@ -1814,9 +1822,13 @@ uclamp_tg_restrict(struct task_struct *p, enum uclamp_id clamp_id)
 	tg_min = task_group(p)->uclamp[UCLAMP_MIN].value;
 	tg_max = task_group(p)->uclamp[UCLAMP_MAX].value;
 
-	assist_cap = uclamp_assist_cap(task_group(p));
+	assist_cap = uclamp_assist_value(task_group(p), false);
 	if (assist_cap && tg_max > assist_cap)
 		tg_max = assist_cap;
+
+	assist_floor = uclamp_assist_value(task_group(p), true);
+	if (assist_floor && tg_min < assist_floor)
+		tg_min = assist_floor;
 
 	value = uc_req.value;
 	value = clamp(value, tg_min, tg_max);
