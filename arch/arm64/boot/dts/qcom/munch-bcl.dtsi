@@ -34,6 +34,10 @@
 };
 
 /*
+ * PM8150L VPH zones are omitted: its BCL ADC never samples
+ * (VBAT_READ stays no-reading, zones read 0/ENODATA), matching
+ * stock where those zones are disabled. The level zones below
+ * still report the hardware comparator state.
  * Only the hardware levels drive cooling. Stock CPU isolation devices
  * are absent here, and stock leaves PM8150L level zones disabled.
  * Report voltage as -mV to implement the downstream tracks-low trips.
@@ -166,41 +170,8 @@
 #endif
 		};
 
-		pm8150l-vph-lvl0 {
-			thermal-sensors = <&pm8150l_bcl 2>;
 
-			trips {
-				vph-lvl0 {
-					temperature = <(-3000)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
 
-		pm8150l-vph-lvl1 {
-			thermal-sensors = <&pm8150l_bcl 3>;
-
-			trips {
-				vph-lvl1 {
-					temperature = <(-2750)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
-
-		pm8150l-vph-lvl2 {
-			thermal-sensors = <&pm8150l_bcl 4>;
-
-			trips {
-				vph-lvl2 {
-					temperature = <(-2500)>;
-					hysteresis = <200>;
-					type = "passive";
-				};
-			};
-		};
 
 		pm8150l-bcl-lvl0 {
 			thermal-sensors = <&pm8150l_bcl 5>;
