@@ -26,7 +26,7 @@ AK3_COMMIT=41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
 DTS=$OUT/arch/arm64/boot/dts/qcom/sm8250-xiaomi-munch
 CONFIGS=arch/arm64/configs
 
-for tool in ${CC##* } ld.lld llvm-objcopy python3 git bc flex bison; do
+for tool in ${CC##* } ld.lld llvm-objcopy python3 git patch bc flex bison; do
 	command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 1; }
 done
 
@@ -64,6 +64,47 @@ PY
 AK3=${AK3:-$OUT/AnyKernel3}
 [ -d "$AK3" ] || git clone -q "$AK3_URL" "$AK3"
 git -C "$AK3" archive "$AK3_COMMIT" META-INF LICENSE tools/ak3-core.sh tools/busybox tools/magiskboot | tar -x -C "$ZIP"
+
+# some kernels have data after their gzip stream, magiskboot fails to unpack them:
+# try again without decompression instead of stopping with "Splitting image failed"
+patch -s -p1 -d "$ZIP" <<'PATCH'
+--- a/tools/ak3-core.sh
++++ b/tools/ak3-core.sh
+@@ -67,6 +67,7 @@
+ # split_boot (dump and split image only)
+ split_boot() {
+   local splitfail;
++  unset SPLITRAW;
+ 
+   if [ ! -e "$(echo "$BLOCK" | cut -d\  -f1)" ]; then
+     abort "Invalid partition. Aborting...";
+@@ -131,7 +132,16 @@
+   else
+     (set -o pipefail; magiskboot unpack -h $BOOTIMG 2>&1 | tee infotmp >&2);
+     case $? in
+-      1) splitfail=1;;
++      1)
++        # the old kernel may have data after its gzip stream; keep all parts as they are
++        echo "Retrying without decompression..." >&2;
++        rm -rf $SPLITIMG/*;
++        (set -o pipefail; magiskboot unpack -n -h $BOOTIMG 2>&1 | tee infotmp >&2);
++        case $? in
++          1) splitfail=1;;
++        esac;
++        SPLITRAW=1;
++      ;;
+     esac;
+   fi;
+ 
+@@ -465,6 +475,7 @@
+     case $RAMDISK_COMPRESSION in
+       none|cpio) nocompflag="-n";;
+     esac;
++    [ "$SPLITRAW" ] && nocompflag="-n";
+     case $PATCH_VBMETA_FLAG in
+       auto|"") [ "$PATCHVBMETAFLAG" ] || export PATCHVBMETAFLAG=false;;
+       1) export PATCHVBMETAFLAG=true;;
+PATCH
 
 VERSION=$(cat "$OUT/include/config/kernel.release")
 sed "s/@VERSION@/$VERSION/" > "$ZIP/anykernel.sh" <<'AK'
