@@ -27,7 +27,6 @@
 
 #define pr_fmt(fmt) "sbalance: " fmt
 
-#include <linux/freezer.h>
 #include <linux/irq.h>
 #include <linux/list_sort.h>
 #include <linux/math64.h>
@@ -107,7 +106,7 @@ void sbalance_desc_del(struct irq_desc *desc)
 	spin_unlock(&bal_irq_lock);
 }
 
-static int bal_irq_move_node_cmp(void *priv, struct list_head *lhs_p, struct list_head *rhs_p)
+static int bal_irq_move_node_cmp(void *priv, const struct list_head *lhs_p, const struct list_head *rhs_p)
 {
 	const struct bal_irq *lhs = list_entry(lhs_p, typeof(*lhs), move_node);
 	const struct bal_irq *rhs = list_entry(rhs_p, typeof(*rhs), move_node);
@@ -368,7 +367,7 @@ struct process_timer {
 
 static void process_timeout(struct timer_list *t)
 {
-	struct process_timer *timeout = from_timer(timeout, t, timer);
+	struct process_timer *timeout = timer_container_of(timeout, t, timer);
 
 	wake_up_process(timeout->task);
 }
@@ -381,16 +380,13 @@ static void sbalance_wait(long poll_jiffies)
 	 * Open code freezable_schedule_timeout_interruptible() in order to
 	 * make the timer deferrable, so that it doesn't kick CPUs out of idle.
 	 */
-	freezer_do_not_count();
 	__set_current_state(TASK_IDLE);
 	timer.task = current;
 	timer_setup_on_stack(&timer.timer, process_timeout, TIMER_DEFERRABLE);
 	timer.timer.expires = jiffies + poll_jiffies;
 	add_timer(&timer.timer);
 	schedule();
-	del_singleshot_timer_sync(&timer.timer);
-	destroy_timer_on_stack(&timer.timer);
-	freezer_count();
+	timer_delete_sync(&timer.timer);
 }
 
 static int __noreturn sbalance_thread(void *data)
