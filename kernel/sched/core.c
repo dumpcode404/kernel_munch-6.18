@@ -1831,6 +1831,25 @@ static bool uclamp_assist_latency(struct cgroup_subsys_state *css,
 	return false;
 }
 
+
+/*
+ * Apply the table at group creation: groups userspace never writes
+ * (rt, display, system, dex2oat, ...) would otherwise stay at the
+ * 1024-share / latency 0 defaults. The write-side pinning above
+ * keeps the values authoritative afterwards.
+ */
+static void uclamp_assist_apply(struct cgroup_subsys_state *css)
+{
+	struct task_group *tg = css_tg(css);
+	u64 shares;
+	unsigned int ls;
+
+	if (uclamp_assist_latency(css, &ls))
+		tg->latency_sensitive = ls;
+	if (uclamp_assist_shares(css, &shares))
+		sched_group_set_shares(tg, scale_load(shares));
+}
+
 static unsigned int uclamp_assist_value(struct task_group *tg, bool floor)
 {
 	struct cgroup_subsys_state *css = &tg->css;
@@ -10563,6 +10582,10 @@ static int cpu_cgroup_css_online(struct cgroup_subsys_state *css)
 
 	if (parent)
 		sched_online_group(tg, parent);
+
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	uclamp_assist_apply(css);
+#endif
 
 #ifdef CONFIG_UCLAMP_TASK_GROUP
 	/* Propagate the effective uclamp value for the new group */
