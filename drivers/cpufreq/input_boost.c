@@ -48,9 +48,9 @@ static void apply_boost(bool boost)
 
 static void unboost_worker(struct work_struct *work)
 {
-	if (time_before(jiffies, atomic_long_read(&boost_expires))) {
+	if (time_before(jiffies, (unsigned long)atomic_long_read(&boost_expires))) {
 		schedule_delayed_work(&unboost_work,
-				      atomic_long_read(&boost_expires) - jiffies);
+				      (unsigned long)atomic_long_read(&boost_expires) - jiffies);
 		return;
 	}
 	apply_boost(false);
