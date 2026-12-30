@@ -184,3 +184,8 @@ config IRQ_SBALANCE_THRESH
 	int "SBalance scaled IRQ threshold"
 	depends on IRQ_SBALANCE
 	default 1024
+
+config SBALANCE_EXCLUDE_CPUS
+	string "CPUs to exclude from SBalance"
+	depends on IRQ_SBALANCE
+	default ""

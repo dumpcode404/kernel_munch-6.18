@@ -10,6 +10,7 @@
 #include <linux/cpufreq.h>
 #include <linux/input.h>
 #include <linux/moduleparam.h>
+#include <linux/slab.h>
 #include <linux/workqueue.h>
 
 static unsigned int boost_ms __read_mostly = 100;
