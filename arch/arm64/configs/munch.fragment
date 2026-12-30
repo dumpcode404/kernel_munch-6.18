@@ -556,11 +556,11 @@ CONFIG_ZRAM_BACKEND_LZ4=y
 # CONFIG_ZRAM_BACKEND_842 is not set
 # CONFIG_ZRAM_MULTI_COMP is not set
 
-# io scheduler: BFQ only (enabled above), deadline/kyber off.
-# Compiling BFQ in is not enough to make it the runtime default:
-# elevator_set_default() hardcodes mq-deadline and falls back to
-# "none" when it is unavailable, so block/elevator.c is patched to
-# prefer bfq (mq-deadline stays as the fallback if BFQ is absent).
+# io scheduler: BFQ compiled in (enabled above) for manual switching,
+# deadline/kyber off, but the runtime default is "none":
+# elevator_set_default() is patched to not install BFQ, which cut
+# UFS sequential read roughly 3x in on-device CPDT A/B testing.
+# The 4.19 E404 stack keeps BFQ off and uses SSG instead.
 # CONFIG_MQ_IOSCHED_DEADLINE is not set
 # CONFIG_MQ_IOSCHED_KYBER is not set
 
