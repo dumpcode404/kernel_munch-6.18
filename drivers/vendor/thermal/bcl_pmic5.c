@@ -217,8 +217,13 @@ static int bcl_probe(struct platform_device *pdev)
 	if (!sensors)
 		return -ENOMEM;
 
-	/* Enable monitoring and the stock IADC filter. */
-	ret = regmap_update_bits(map, base + BCL_MONITOR_EN, BIT(7), BIT(7));
+	/*
+	 * Enable monitoring and the stock IADC filter. Write the
+	 * register outright like downstream: preserving the other
+	 * MONITOR_EN bits left the PM8150L VPH ADC returning
+	 * no-reading (vph zones stuck at 0).
+	 */
+	ret = regmap_write(map, base + BCL_MONITOR_EN, BIT(7));
 	if (ret)
 		return dev_err_probe(dev, ret, "cannot enable BCL\n");
 
