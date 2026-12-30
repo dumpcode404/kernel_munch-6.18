@@ -5570,6 +5570,15 @@ static ssize_t enabled_store(struct kobject *kobj, struct kobj_attribute *attr,
 	else if (kstrtouint(buf, 0, &caps))
 		return -EINVAL;
 
+	/*
+	 * MIUI/HyperOS userspace writes 0 here during boot, disabling
+	 * the multi-gen LRU this kernel is configured to run
+	 * (CONFIG_LRU_GEN_ENABLED). Keep the core and MMU-walk caps on:
+	 * writes may still toggle the remaining caps, but reclaim
+	 * always uses the multi-gen LRU.
+	 */
+	caps |= BIT(LRU_GEN_CORE) | BIT(LRU_GEN_MM_WALK);
+
 	for (i = 0; i < NR_LRU_GEN_CAPS; i++) {
 		bool enabled = caps & BIT(i);
 
