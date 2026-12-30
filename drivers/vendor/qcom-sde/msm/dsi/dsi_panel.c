@@ -32,6 +32,27 @@
 
 #define DSI_PANEL_DEFAULT_LABEL  "Default dsi panel"
 
+/*
+ * MIUI/HyperOS panel dimension variant, selected at flash time by
+ * AnyKernel3 through the e404_args kernel command line token (the
+ * same scheme the E404 kernel uses): dtbo_oem reports the panel
+ * physical size as 700x1550, dtbo_def (the default) as the
+ * 70x155 from the device tree. HyperOS gesture handling, such as
+ * swipe-to-reply, scales its thresholds from the reported physical
+ * size and misbehaves with the AOSP values.
+ */
+static bool dsi_panel_miui_dims;
+
+static int __init dsi_panel_parse_e404_args(char *str)
+{
+	if (str && strstr(str, "dtbo_oem"))
+		dsi_panel_miui_dims = true;
+	else if (str && strstr(str, "dtbo_def"))
+		dsi_panel_miui_dims = false;
+	return 0;
+}
+early_param("e404_args", dsi_panel_parse_e404_args);
+
 #define DEFAULT_PANEL_JITTER_NUMERATOR		2
 #define DEFAULT_PANEL_JITTER_DENOMINATOR	1
 #define DEFAULT_PANEL_JITTER_ARRAY_SIZE		2
@@ -2074,6 +2095,12 @@ static int dsi_panel_parse_phy_props(struct dsi_panel *panel)
 		rc = 0;
 	} else {
 		props->panel_height_mm = val;
+	}
+
+	if (dsi_panel_miui_dims) {
+		props->panel_width_mm = 700;
+		props->panel_height_mm = 1550;
+		DSI_INFO("[%s] MIUI/HyperOS panel dimensions 700x1550\n", name);
 	}
 
 	str = utils->get_property(utils->data,
