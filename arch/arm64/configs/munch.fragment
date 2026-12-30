@@ -606,3 +606,6 @@ CONFIG_LRNG=y
 # Scheduler statistics accounting runs on every context switch;
 # nothing on the phone consumes it.
 # CONFIG_SCHEDSTATS is not set
+
+# CASS wakeup placement, as in the E404 4.19 kernel.
+CONFIG_SCHED_CASS=y
