@@ -385,3 +385,11 @@ config ACPI_CPPC_CPUFREQ_FIE
 endif
 
 endmenu
+
+config CPU_INPUT_BOOST
+	bool "Input boost for cpufreq"
+	depends on CPU_FREQ && INPUT
+	default n
+	help
+	  Raise cpufreq policy minimums briefly on touch/key input so
+	  interaction starts at a responsive frequency.

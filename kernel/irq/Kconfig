@@ -166,3 +166,21 @@ config DEPRECATED_IRQ_CPU_ONOFFLINE
 	bool
 	depends on CAVIUM_OCTEON_SOC
 	default CAVIUM_OCTEON_SOC
+
+config IRQ_SBALANCE
+	bool "SBalance IRQ balancer"
+	depends on SMP
+	default n
+	help
+	  Capacity-aware IRQ balancing by Sultan Alsawaf, as in the
+	  E404 4.19 kernel.
+
+config IRQ_SBALANCE_POLL_MSEC
+	int "SBalance polling interval (ms)"
+	depends on IRQ_SBALANCE
+	default 3000
+
+config IRQ_SBALANCE_THRESH
+	int "SBalance scaled IRQ threshold"
+	depends on IRQ_SBALANCE
+	default 1024
