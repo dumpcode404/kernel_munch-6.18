@@ -600,4 +600,5 @@ CONFIG_MILLET=y
 # LRNG v60 (smuellerDD) drop-in random replacement.
 # Continuous compression stays at the LRNG default (enabled);
 # the disabled setting in E404 was a 4.19 adaptation.
+# CONFIG_RANDOM_DEFAULT_IMPL is not set
 CONFIG_LRNG=y
