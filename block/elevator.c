@@ -739,13 +739,19 @@ void elevator_set_default(struct request_queue *q)
 	 * keeps BFQ off. "none" is the fast default and BFQ stays
 	 * available for manual switching through sysfs.
 	 *
-	 * Also default iostats off (per-request accounting overhead
-	 * on the fast path) and rq_affinity=2 (complete on the
-	 * submitting CPU). Both stay writable through sysfs.
+	 * On the UFS queues (sd*) also default iostats off
+	 * (per-request accounting overhead on the fast path) and
+	 * rq_affinity=2 (complete on the submitting CPU). Applying
+	 * this to every blk-mq queue (loop/zram/dm included) made
+	 * the device drop straight to fastboot; restricting it to
+	 * sd* matches the runtime-tested configuration. Both stay
+	 * writable through sysfs.
 	 */
-	q->limits.features &= ~BLK_FEAT_IO_STAT;
-	blk_queue_flag_set(QUEUE_FLAG_SAME_COMP, q);
-	blk_queue_flag_set(QUEUE_FLAG_SAME_FORCE, q);
+	if (q->disk && !strncmp(q->disk->disk_name, "sd", 2)) {
+		q->limits.features &= ~BLK_FEAT_IO_STAT;
+		blk_queue_flag_set(QUEUE_FLAG_SAME_COMP, q);
+		blk_queue_flag_set(QUEUE_FLAG_SAME_FORCE, q);
+	}
 }
 
 void elevator_set_none(struct request_queue *q)
