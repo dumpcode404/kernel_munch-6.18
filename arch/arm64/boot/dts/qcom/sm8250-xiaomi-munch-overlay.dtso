@@ -1376,4 +1376,3 @@
 #include "munch-playback.dtsi"
 #endif
 
-#include "munch-bcl.dtsi"
