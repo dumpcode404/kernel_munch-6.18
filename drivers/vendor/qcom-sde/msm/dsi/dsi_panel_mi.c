@@ -347,7 +347,8 @@ static int dsi_panel_parse_smart_fps_config(struct dsi_panel *panel,
 	} else
 		pr_info("idle fps is %d\n", mi_cfg->idle_fps);
 
-	return rc;
+	/* smart fps and idle fps are optional panel features */
+	return 0;
 }
 
 static int dsi_panel_parse_elvss_dimming_config(struct dsi_panel *panel,
@@ -449,7 +450,7 @@ int dsi_panel_parse_mi_config(struct dsi_panel *panel,
 		rc = utils->read_u32(of_node,
 			"mi,mdss-dsi-panel-fod-off-51-index", &mi_cfg->fod_off_51_index);
 		if (rc)
-			pr_err("mi,mdss-dsi-panel-fod-off-51-index not defined,but need\n");
+			pr_info("mi,mdss-dsi-panel-fod-off-51-index not defined (no FOD)\n");
 
 		mi_cfg->vi_setting_enabled = utils->read_bool(of_node,
 			"mi,mdss-dsi-panel-vi-setting-enabled");
@@ -470,7 +471,7 @@ int dsi_panel_parse_mi_config(struct dsi_panel *panel,
 	rc = utils->read_u32(of_node,
 		"mi,mdss-dsi-panel-fod-off-b5-index", &mi_cfg->fod_off_b5_index);
 	if (rc)
-		pr_err("mi,mdss-dsi-panel-fod-off-b5-index not defined\n");
+		pr_info("mi,mdss-dsi-panel-fod-off-b5-index not defined (no FOD)\n");
 
 	mi_cfg->fod_dimlayer_enabled = utils->read_bool(of_node,
 		"mi,mdss-dsi-panel-fod-dimlayer-enabled");
