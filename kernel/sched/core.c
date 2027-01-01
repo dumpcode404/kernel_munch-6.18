@@ -5407,6 +5407,7 @@ static void __sched_fork(u64 clone_flags, struct task_struct *p)
 	p->se.vlag		= 0;
 	p->se.rel_deadline		= 0;
 	INIT_LIST_HEAD(&p->se.group_node);
+	RB_CLEAR_NODE(&p->se.run_node);
 
 	/* A delayed task cannot be in clone(). */
 	WARN_ON_ONCE(p->se.sched_delayed);

@@ -981,6 +981,8 @@ static void __dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 	trace_android_rvh_dequeue_entity(cfs_rq, se);
 	rb_erase_augmented_cached(&se->run_node, &cfs_rq->tasks_timeline,
 				  &min_vruntime_cb);
+	/* Tree membership test: RB_EMPTY_NODE() means not in tree. */
+	RB_CLEAR_NODE(&se->run_node);
 	sum_w_vruntime_sub(cfs_rq, se);
 }
 
@@ -6441,6 +6443,16 @@ static bool throttle_cfs_rq(struct cfs_rq *cfs_rq)
 
 			if (!entity_is_task(se) || !se->on_rq)
 				continue;
+			/*
+			 * Mid-enqueue task: on_rq and in cfs_tasks but
+			 * not yet inserted into the root tree. Dequeuing
+			 * it here rb-erases a node never inserted and
+			 * decrements counters not yet incremented; the
+			 * enqueue then inserts a limbo-parked task.
+			 * Pick safety net parks it instead.
+			 */
+			if (RB_EMPTY_NODE(&se->run_node))
+				continue;
 			p = task_of(se);
 			if (task_current_donor(rq, p) || p->throttled)
 				continue;
@@ -7396,10 +7408,16 @@ static unsigned long enqueue_hierarchy(struct task_struct *p, int flags)
 /* Update curr's vruntime before placing entity or updating lag */
 static inline void update_curr_eevdf(struct cfs_rq *cfs_rq)
 {
-	if (!cfs_rq->curr)
-		return;
+	struct rq *rq = rq_of(cfs_rq);
 
-	update_curr(cfs_rq_of(cfs_rq->curr));
+	/*
+	 * Root curr is the task, but update_curr() on a group
+	 * level returns after bandwidth accounting without
+	 * advancing the donor task vruntime. Update the donor
+	 * hierarchy so place/lag decisions see current vruntime.
+	 */
+	if (rq->donor->sched_class == &fair_sched_class)
+		update_curr_fair(rq);
 }
 
 /*
@@ -9648,12 +9666,26 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 	 */
 	(void)nse;
 	bool was_root_curr = (cfs_rq->curr == se);
+	/*
+	 * put_prev_entity() may throttle prev's group and dequeue
+	 * every queued task in it, including the already-picked
+	 * next. Mark next throttled for the duration so the
+	 * throttle loop skips it; set_next installs it as curr and
+	 * throttle work parks it on return to userspace.
+	 */
+	bool protect_next = next && next->sched_class == &fair_sched_class &&
+			    !next->throttled;
+	if (protect_next)
+		next->throttled = true;
 	while (se) {
 		cfs_rq = cfs_rq_of(se);
 		if (cfs_rq->h_curr == se)
 			put_prev_entity(cfs_rq, se);
 		se = parent_entity(se);
 	}
+
+	if (protect_next)
+		next->throttled = false;
 
 	/* Put 'current' back into the tree. */
 	cfs_rq = &rq->cfs;
@@ -9663,14 +9695,14 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 		cfs_rq->curr = NULL;
 		if (se->on_rq)
 			__enqueue_entity(cfs_rq, se);
-	} else {
+	} else if (se->on_rq && RB_EMPTY_NODE(&se->run_node)) {
 		/*
-		 * Prev is not the root curr (proxy/dl-server donor
-		 * mismatch): it is already in the tree if on_rq, so
-		 * enqueueing it again would corrupt the rb-tree, and
-		 * clearing curr would lose the real current task.
+		 * Lost curr: prev is counted queued but neither curr
+		 * nor in the tree. Without rescue pick idles forever
+		 * despite h_nr_queued. Put it back in the tree.
 		 */
 		WARN_ON_ONCE(1);
+		__enqueue_entity(cfs_rq, se);
 	}
 }
 
@@ -14001,21 +14033,20 @@ static inline void task_tick_core(struct rq *rq, struct task_struct *curr) {}
 static void task_tick_fair(struct rq *rq, struct task_struct *curr, int queued)
 {
 	struct sched_entity *se = &curr->se;
+	unsigned long weight = NICE_0_LOAD;
+	struct cfs_rq *cfs_rq = &rq->cfs;
+	bool on_rq = se->on_rq;
 
-	if (se->on_rq) {
-		unsigned long weight = NICE_0_LOAD;
-		struct cfs_rq *cfs_rq;
+	/* Tick accounting runs even for dequeued/throttled curr. */
+	for_each_sched_entity(se) {
+		cfs_rq = cfs_rq_of(se);
+		entity_tick(cfs_rq, se, queued);
 
-		for_each_sched_entity(se) {
-			cfs_rq = cfs_rq_of(se);
-			entity_tick(cfs_rq, se, queued);
-
-			weight = __calc_prop_weight(cfs_rq, se, weight);
-		}
-
-		se = &curr->se;
-		reweight_eevdf(cfs_rq, se, weight, se->on_rq);
+		weight = __calc_prop_weight(cfs_rq, se, weight);
 	}
+
+	if (on_rq)
+		reweight_eevdf(&rq->cfs, &curr->se, weight, true);
 
 	if (queued)
 		return;
