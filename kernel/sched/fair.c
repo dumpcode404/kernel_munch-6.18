@@ -7332,7 +7332,11 @@ requeue_delayed_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 	 * the runqueue competing until elegibility.
 	 */
 	WARN_ON_ONCE(!se->sched_delayed);
-	WARN_ON_ONCE(!se->on_rq);
+	if (WARN_ON_ONCE(!se->on_rq)) {
+		/* Not in the root tree; nothing to requeue. */
+		se->sched_delayed = 0;
+		return;
+	}
 
 	if (update_entity_lag(cfs_rq, se)) {
 		cfs_rq->h_nr_queued--;
@@ -7344,7 +7348,7 @@ requeue_delayed_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 		cfs_rq->h_nr_queued++;
 	}
 
-	update_load_avg(cfs_rq, se, 0);
+	update_load_avg(cfs_rq_of(se), se, 0);
 	clear_delayed(se);
 }
 
@@ -7431,6 +7435,24 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 		return;
 	}
 
+	if (se->on_rq && !(flags & ENQUEUE_DELAYED)) {
+		/*
+		 * Already queued (or curr): enqueueing again would insert
+		 * the same run_node into the root tree twice and leak
+		 * h_nr_queued/nr_running. Delayed tasks are requeued by
+		 * the ENQUEUE_DELAYED path above; a plain enqueue of a
+		 * delayed task only needs the delayed state cleared.
+		 */
+		if (se->sched_delayed)
+			requeue_delayed_entity(cfs_rq, se);
+		else
+			WARN_ON_ONCE(1);
+		return;
+	}
+	/* Stale delayed flag on a dequeued task must not requeue it. */
+	if (!se->on_rq)
+		se->sched_delayed = 0;
+
 	/*
 	 * The code below (indirectly) updates schedutil which looks at
 	 * the cfs_rq utilization to select a frequency.
@@ -7461,9 +7483,6 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * XXX comment on the curr thing
 	 */
 	curr = (cfs_rq->curr == se);
-
-	if (se->on_rq && se->sched_delayed)
-		requeue_delayed_entity(cfs_rq, se);
 
 	weight = enqueue_hierarchy(p, flags);
 
@@ -7532,7 +7551,7 @@ static void dequeue_hierarchy(struct task_struct *p, int flags)
 
 		update_curr(cfs_rq);
 
-		if (dequeue) {
+		if (dequeue && se->on_rq) {
 			dequeue_entity(cfs_rq, se, flags);
 			/* Don't dequeue parent if it has other entities besides us */
 			if (cfs_rq->load.weight)
@@ -7573,6 +7592,9 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 	bool task_sleep = flags & DEQUEUE_SLEEP;
 	bool task_delayed = flags & DEQUEUE_DELAYED;
 
+	if (WARN_ON_ONCE(!se->on_rq))
+		return true;
+
 	clear_buddies(cfs_rq, se);
 
 	update_curr_eevdf(cfs_rq);
@@ -7589,10 +7611,8 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 		if (flags & (DEQUEUE_SPECIAL | DEQUEUE_THROTTLE))
 			delay = false;
 
-		WARN_ON_ONCE(delay && se->sched_delayed);
-
 		if (sched_feat(DELAY_DEQUEUE) && delay &&
-		    !entity_eligible(cfs_rq, se)) {
+		    !se->sched_delayed && !entity_eligible(cfs_rq, se)) {
 			update_load_avg(cfs_rq_of(se), se, 0);
 			util_est_update(cfs_rq, task_of(se), true);
 			set_delayed(se);
@@ -7615,8 +7635,10 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 	if (unlikely(!was_sched_idle && sched_idle_rq(rq)))
 		rq->next_balance = jiffies;
 
-	if (task_delayed) {
+	if (se->sched_delayed)
 		clear_delayed(se);
+
+	if (task_delayed) {
 
 		WARN_ON_ONCE(!task_sleep);
 		WARN_ON_ONCE(p->on_rq != 1);
@@ -9181,6 +9203,19 @@ static void migrate_task_rq_fair(struct task_struct *p, int new_cpu)
 static void task_dead_fair(struct task_struct *p)
 {
 	struct sched_entity *se = &p->se;
+
+	if (se->sched_delayed) {
+		struct rq_flags rf;
+		struct rq *rq;
+
+		rq = task_rq_lock(p, &rf);
+		if (se->sched_delayed) {
+			update_rq_clock(rq);
+			__dequeue_task(rq, p, DEQUEUE_SLEEP | DEQUEUE_DELAYED);
+		}
+		task_rq_unlock(rq, p, &rf);
+	}
+
 	remove_entity_load_avg(se);
 }
 
