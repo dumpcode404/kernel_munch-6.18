@@ -327,7 +327,8 @@ static inline u64 calc_delta_fair(u64 delta, struct sched_entity *se)
 {
 	/* h_load == 0 would saturate the inverse weight; never divide by it. */
 	if (!se->h_load.weight)
-		se->h_load.weight = se->load.weight ? : NICE_0_LOAD;
+		update_load_set(&se->h_load,
+				se->load.weight ? : NICE_0_LOAD);
 	if (se->h_load.weight != NICE_0_LOAD)
 		delta = __calc_delta(delta, NICE_0_LOAD, &se->h_load);
 
@@ -7494,12 +7495,9 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * reweight_eevdf() with on_rq=false only updates the weight.
 	 */
 	reweight_eevdf(cfs_rq, se, weight, false);
-	if (curr) {
-		place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
-	} else {
-		place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
+	place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
+	if (!curr)
 		__enqueue_entity(cfs_rq, se);
-	}
 
 	if (!rq_h_nr_queued && rq->cfs.h_nr_queued)
 		start_server = true;
@@ -9465,7 +9463,6 @@ static struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
 	struct cfs_rq *cfs_rq = &rq->cfs;
 	struct sched_entity *se;
 	struct task_struct *p;
-	int new_tasks;
 	int tries = 0;
 
 again:
@@ -9498,14 +9495,12 @@ again:
 	return p;
 
 idle:
-	if (sched_core_enabled(rq))
-		return NULL;
-
-	new_tasks = sched_balance_newidle(rq, rf);
-	if (new_tasks < 0)
-		return RETRY_TASK;
-	if (new_tasks > 0)
-		goto again;
+	/*
+	 * No idle balancing here: pick_next_task_fair() already does
+	 * it, and the dl-server/core-scheduling pick paths that call
+	 * pick_task_fair() directly must not drop the rq lock to pull
+	 * tasks. Returning NULL lets the caller decide.
+	 */
 	return NULL;
 }
 
@@ -9659,10 +9654,19 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 	/* Put 'current' back into the tree. */
 	cfs_rq = &rq->cfs;
 	se = &prev->se;
-	WARN_ON_ONCE(cfs_rq->curr != se);
-	cfs_rq->curr = NULL;
-	if (se->on_rq)
-		__enqueue_entity(cfs_rq, se);
+	if (cfs_rq->curr == se) {
+		cfs_rq->curr = NULL;
+		if (se->on_rq)
+			__enqueue_entity(cfs_rq, se);
+	} else {
+		/*
+		 * Prev is not the root curr (proxy/dl-server donor
+		 * mismatch): it is already in the tree if on_rq, so
+		 * enqueueing it again would corrupt the rb-tree, and
+		 * clearing curr would lose the real current task.
+		 */
+		WARN_ON_ONCE(1);
+	}
 }
 
 /*
@@ -14196,7 +14200,8 @@ static void set_next_task_fair(struct rq *rq, struct task_struct *p, bool first)
 
 	clear_buddies(cfs_rq, se);
 
-	if (on_rq)
+	/* Curr is not in the tree; erasing it again corrupts the tree. */
+	if (on_rq && cfs_rq->curr != se)
 		__dequeue_entity(cfs_rq, se);
 
 	for_each_sched_entity(se) {
