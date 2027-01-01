@@ -416,7 +416,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	 * that RT tasks don't have per-entity load tracking.
 	 */
 	p_util = rt ? 0 : task_util_est(p);
-	uc_min = uclamp_eff_value(p, UCLAMP_MIN);
+	uc_min = min(uclamp_eff_value(p, UCLAMP_MIN),
+		     uclamp_eff_value(p, UCLAMP_MAX));
 
 	/* Energy estimates are only made if a choice between clusters needs one */
 	nrg_ctx.p = p;
@@ -457,6 +458,11 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 */
 		curr->cpu = cpu;
 		curr->nrg_valid = false;
+
+		/* Bandwidth-throttled hierarchy cannot run here. */
+		if (!rt && lb_throttled_hierarchy(p, cpu) &&
+		    cpumask_weight(p->cpus_ptr) > 1)
+			continue;
 		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
 		    available_idle_cpu(cpu) || sched_idle_cpu(cpu)) {
 			/*
