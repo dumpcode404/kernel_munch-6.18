@@ -1376,3 +1376,6 @@
 #include "munch-playback.dtsi"
 #endif
 
+#ifdef MUNCH_NPU
+#include "munch-npu.dtsi"
+#endif
