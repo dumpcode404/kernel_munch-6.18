@@ -6,6 +6,7 @@
 #include <linux/bitfield.h>
 #include <linux/clk-provider.h>
 #include <linux/cpufreq.h>
+#include <linux/fie.h>
 #include <linux/init.h>
 #include <linux/interconnect.h>
 #include <linux/interrupt.h>
@@ -561,6 +562,16 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 	if (ret) {
 		dev_err(dev, "Domain-%d failed to read LUT\n", index);
 		return ret;
+	}
+
+	{
+		unsigned int max_freq = 0;
+		int i;
+
+		for (i = 0; policy->freq_table[i].frequency != CPUFREQ_TABLE_END; i++)
+			if (policy->freq_table[i].frequency > max_freq)
+				max_freq = policy->freq_table[i].frequency;
+		fie_init_cpu_domain(policy->cpus, max_freq);
 	}
 
 	ret = dev_pm_opp_get_opp_count(cpu_dev);
