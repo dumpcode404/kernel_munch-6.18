@@ -9460,6 +9460,13 @@ preempt:
 static struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
 	__must_hold(__rq_lockp(rq))
 {
+	static bool sr_pick_logged;
+
+	if (!sr_pick_logged) {
+		sr_pick_logged = true;
+		pr_info("sched/fair: single-runqueue pick active cpu%d h_nr_queued %u\n",
+			cpu_of(rq), rq->cfs.h_nr_queued);
+	}
 	struct cfs_rq *cfs_rq = &rq->cfs;
 	struct sched_entity *se;
 	struct task_struct *p;
