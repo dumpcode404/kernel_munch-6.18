@@ -751,6 +751,10 @@ void elevator_set_default(struct request_queue *q)
 		q->limits.features &= ~BLK_FEAT_IO_STAT;
 		blk_queue_flag_set(QUEUE_FLAG_SAME_COMP, q);
 		blk_queue_flag_set(QUEUE_FLAG_SAME_FORCE, q);
+		/* Deeper readahead and queue depth for UFS app launches. */
+		if (q->disk->bdi)
+			WRITE_ONCE(q->disk->bdi->ra_pages, 512);
+		q->nr_requests = 128;
 	}
 }
 
