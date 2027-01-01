@@ -10792,7 +10792,7 @@ static ssize_t cpu_uclamp_write(struct kernfs_open_file *of, char *buf,
 		if (!strcmp(name, "top-app"))
 			floor = SCHED_CAPACITY_SCALE / 10;
 		else if (!strcmp(name, "foreground"))
-			floor = SCHED_CAPACITY_SCALE / 20;
+			floor = SCHED_CAPACITY_SCALE / 10;
 
 		if (floor && req.util < floor) {
 			req.util = floor;
