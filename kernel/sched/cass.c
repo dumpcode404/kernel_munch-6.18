@@ -408,8 +408,8 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 	int this_cpu = raw_smp_processor_id();
 	struct cass_nrg_ctx nrg_ctx;
 	unsigned long p_util, uc_min;
-	bool has_idle = false;
-	int cidx = 0, cpu;
+	bool has_idle = false, found = false;
+	int cidx = 0, cpu, fallback_cpu = -1;
 
 	/*
 	 * Get the utilization and uclamp minimum threshold for this task. Note
@@ -458,10 +458,17 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 		 */
 		curr->cpu = cpu;
 		curr->nrg_valid = false;
+		if (fallback_cpu < 0)
+			fallback_cpu = cpu;
 
-		/* Bandwidth-throttled hierarchy cannot run here. */
+		/*
+		 * Bandwidth-throttled hierarchy cannot run here. Only skip
+		 * when another active CPU exists; skipping every candidate
+		 * would return an uninitialised best slot. The fallback
+		 * below covers the all-throttled case.
+		 */
 		if (!rt && lb_throttled_hierarchy(p, cpu) &&
-		    cpumask_weight(p->cpus_ptr) > 1)
+		    cpumask_weight_and(p->cpus_ptr, cpu_active_mask) > 1)
 			continue;
 		if ((sync && cpu == this_cpu && rq->nr_running == 1) ||
 		    available_idle_cpu(cpu) || sched_idle_cpu(cpu)) {
@@ -478,6 +485,7 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 				/* Discard any previous non-idle candidate */
 				best = curr;
 				has_idle = true;
+				found = true;
 			}
 
 			/* Nonzero exit latency indicates this CPU is idle */
@@ -557,10 +565,11 @@ static int cass_best_cpu(struct task_struct *p, int prev_cpu, bool sync, bool rt
 				    prev_cpu, sync)) {
 			best = curr;
 			cidx ^= 1;
+			found = true;
 		}
 	}
 
-	return best->cpu;
+	return found ? best->cpu : fallback_cpu;
 }
 
 static int cass_select_task_rq(struct task_struct *p, int prev_cpu,

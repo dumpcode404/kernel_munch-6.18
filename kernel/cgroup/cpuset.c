@@ -4539,8 +4539,8 @@ int cpuset_num_cpus(struct cgroup *cgrp)
 	if (is_in_v2_mode()) {
 		guard(rcu)();
 		cs = css_cs(cgroup_e_css(cgrp, &cpuset_cgrp_subsys));
-		if (cs)
-			nr = cpumask_weight(cs->effective_cpus);
+		if (cs && cs->effective_cpus)
+			nr = max(1, cpumask_weight(cs->effective_cpus));
 	}
 
 	return nr;
