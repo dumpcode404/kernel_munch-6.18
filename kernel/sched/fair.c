@@ -468,8 +468,10 @@ static int cfs_rq_is_idle(struct cfs_rq *cfs_rq)
 
 static int se_is_idle(struct sched_entity *se)
 {
-	if (entity_is_task(se))
-		return task_has_idle_policy(task_of(se));
+	if (entity_is_task(se)) {
+		return task_has_idle_policy(task_of(se)) ||
+			cfs_rq_is_idle(cfs_rq_of(se));
+	}
 	return cfs_rq_is_idle(group_cfs_rq(se));
 }
 
@@ -14174,6 +14176,8 @@ void online_fair_sched_group(struct task_group *tg)
 		update_rq_clock(rq);
 		attach_entity_cfs_rq(se);
 		sync_throttle(tg, i);
+		if (tg->parent)
+			tg_cfs_rq(tg, i)->idle = tg_cfs_rq(tg->parent, i)->idle;
 		rq_unlock_irq(rq, &rf);
 	}
 }
@@ -14256,88 +14260,14 @@ static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
 	tg->shares = shares;
 	for_each_possible_cpu(i) {
 		struct rq *rq = cpu_rq(i);
-		struct sched_entity *se = tg->se[i];
 		struct rq_flags rf;
-
-		/* Propagate contribution to hierarchy */
-		rq_lock_irqsave(rq, &rf);
-		update_rq_clock(rq);
-		for_each_sched_entity(se) {
-			update_load_avg(cfs_rq_of(se), se, UPDATE_TG);
-			update_cfs_group(se);
-		}
-		rq_unlock_irqrestore(rq, &rf);
-	}
-
-	return 0;
-}
-
-int sched_group_set_shares(struct task_group *tg, unsigned long shares)
-{
-	int ret;
-
-	mutex_lock(&shares_mutex);
-	if (tg_is_idle(tg))
-		ret = -EINVAL;
-	else
-		ret = __sched_group_set_shares(tg, shares);
-	mutex_unlock(&shares_mutex);
-
-	return ret;
-}
-
-int sched_group_set_idle(struct task_group *tg, long idle)
-{
-	int i;
-
-	if (tg == &root_task_group)
-		return -EINVAL;
-
-	if (idle < 0 || idle > 1)
-		return -EINVAL;
-
-	mutex_lock(&shares_mutex);
-
-	if (tg->idle == idle) {
-		mutex_unlock(&shares_mutex);
-		return 0;
-	}
-
-	tg->idle = idle;
-
-	for_each_possible_cpu(i) {
-		struct rq *rq = cpu_rq(i);
-		struct sched_entity *se = tg->se[i];
-		struct cfs_rq *grp_cfs_rq = tg->cfs_rq[i];
-		bool was_idle = cfs_rq_is_idle(grp_cfs_rq);
-		long idle_task_delta;
-		struct rq_flags rf;
+		struct tg_set_idle_struct tsi = {
+			.idle = idle ? 1 : -1,
+			.cpu = i,
+		};
 
 		rq_lock_irqsave(rq, &rf);
-
-		grp_cfs_rq->idle = idle;
-		if (WARN_ON_ONCE(was_idle == cfs_rq_is_idle(grp_cfs_rq)))
-			goto next_cpu;
-
-		idle_task_delta = grp_cfs_rq->h_nr_queued -
-				  grp_cfs_rq->h_nr_idle;
-		if (!cfs_rq_is_idle(grp_cfs_rq))
-			idle_task_delta *= -1;
-
-		for_each_sched_entity(se) {
-			struct cfs_rq *cfs_rq = cfs_rq_of(se);
-
-			if (!se->on_rq)
-				break;
-
-			cfs_rq->h_nr_idle += idle_task_delta;
-
-			/* Already accounted at parent level and above. */
-			if (cfs_rq_is_idle(cfs_rq))
-				break;
-		}
-
-next_cpu:
+		walk_tg_tree_from(tg, tg_nop, tg_set_idle_up, &tsi);
 		rq_unlock_irqrestore(rq, &rf);
 	}
 
