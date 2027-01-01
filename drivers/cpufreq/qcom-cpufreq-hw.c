@@ -120,6 +120,7 @@ static int qcom_cpufreq_hw_target_index(struct cpufreq_policy *policy,
 	unsigned int i;
 
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+	fie_rate_set(policy->cpu, freq);
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
@@ -192,6 +193,7 @@ static unsigned int qcom_cpufreq_hw_fast_switch(struct cpufreq_policy *policy,
 
 	index = policy->cached_resolved_idx;
 	writel_relaxed(index, data->base + soc_data->reg_perf_state);
+	fie_rate_set(policy->cpu, policy->freq_table[index].frequency);
 
 	if (data->per_core_dcvs)
 		for (i = 1; i < cpumask_weight(policy->related_cpus); i++)
@@ -352,8 +354,9 @@ static void qcom_lmh_dcvs_notify(struct qcom_cpufreq_data *data)
 
 	throttled_freq = freq_hz / HZ_PER_KHZ;
 
-	/* Update HW pressure (the boost frequencies are accepted) */
-	arch_update_hw_pressure(policy->related_cpus, throttled_freq);
+	/* Update HW pressure via FIE (boost frequencies are accepted) */
+	fie_cpufreq_pressure(cpu, throttled_freq >= policy->cpuinfo.max_freq ?
+			     UINT_MAX : throttled_freq);
 
 	/*
 	 * In the unlikely case policy is unregistered do not enable
@@ -588,6 +591,7 @@ static void qcom_cpufreq_hw_cpu_exit(struct cpufreq_policy *policy)
 	struct device *cpu_dev = get_cpu_device(policy->cpu);
 	struct qcom_cpufreq_data *data = policy->driver_data;
 
+	fie_cpufreq_pressure(cpumask_first(policy->related_cpus), UINT_MAX);
 	dev_pm_opp_remove_all_dynamic(cpu_dev);
 	dev_pm_opp_of_cpumask_remove_table(policy->related_cpus);
 	qcom_cpufreq_hw_lmh_exit(data);
