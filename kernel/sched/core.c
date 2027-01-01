@@ -9,6 +9,7 @@
  */
 #define INSTANTIATE_EXPORTED_MIGRATE_DISABLE
 #include <linux/sched.h>
+#include <linux/fie.h>
 #include <linux/lrng.h>
 #include <linux/highmem.h>
 #include <linux/hrtimer_api.h>
@@ -993,6 +994,7 @@ void update_rq_clock(struct rq *rq)
 		return;
 	rq->clock += delta;
 
+	fie_update_rq_clock(rq);
 	update_rq_clock_task(rq, delta);
 }
 EXPORT_SYMBOL_GPL(update_rq_clock);
