@@ -576,7 +576,6 @@ struct sched_statistics {
 struct sched_entity {
 	/* For load-balancing: */
 	struct load_weight		load;
-	struct load_weight		h_load;
 	struct rb_node			run_node;
 	u64				deadline;
 	u64				min_vruntime;
@@ -1696,8 +1695,18 @@ struct task_struct {
 	 */
 	struct callback_head		l1d_flush_kill;
 #endif
-	ANDROID_KABI_RESERVE(1);
-	ANDROID_KABI_RESERVE(2);
+	/*
+	 * Flat-hierarchy EEVDF weight. Stored in the KABI reserves so
+	 * sched_entity/task_struct layout stays identical to main for
+	 * prebuilt vendor modules; load_weight is exactly two u64s.
+	 */
+	union {
+		struct load_weight h_load;
+		struct {
+			ANDROID_KABI_RESERVE(1);
+			ANDROID_KABI_RESERVE(2);
+		};
+	};
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
 

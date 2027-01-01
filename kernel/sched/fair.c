@@ -326,11 +326,11 @@ static u64 __calc_delta(u64 delta_exec, unsigned long weight, struct load_weight
 static inline u64 calc_delta_fair(u64 delta, struct sched_entity *se)
 {
 	/* h_load == 0 would saturate the inverse weight; never divide by it. */
-	if (!se->h_load.weight)
-		update_load_set(&se->h_load,
+	if (!se_h_load(se)->weight)
+		update_load_set(se_h_load(se),
 				se->load.weight ? : NICE_0_LOAD);
-	if (se->h_load.weight != NICE_0_LOAD)
-		delta = __calc_delta(delta, NICE_0_LOAD, &se->h_load);
+	if (se_h_load(se)->weight != NICE_0_LOAD)
+		delta = __calc_delta(delta, NICE_0_LOAD, se_h_load(se));
 
 	return delta;
 }
@@ -678,7 +678,7 @@ static inline s64 entity_key(struct cfs_rq *cfs_rq, struct sched_entity *se)
 static void
 sum_w_vruntime_add(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	unsigned long weight = scale_load_down(se->h_load.weight);
+	unsigned long weight = scale_load_down(se_h_load(se)->weight);
 	s64 key = entity_key(cfs_rq, se);
 
 	cfs_rq->sum_w_vruntime += key * weight;
@@ -688,7 +688,7 @@ sum_w_vruntime_add(struct cfs_rq *cfs_rq, struct sched_entity *se)
 static void
 sum_w_vruntime_sub(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	unsigned long weight = scale_load_down(se->h_load.weight);
+	unsigned long weight = scale_load_down(se_h_load(se)->weight);
 	s64 key = entity_key(cfs_rq, se);
 
 	cfs_rq->sum_w_vruntime -= key * weight;
@@ -730,7 +730,7 @@ u64 avg_vruntime(struct cfs_rq *cfs_rq)
 		s64 runtime = cfs_rq->sum_w_vruntime;
 
 		if (curr) {
-			unsigned long w = scale_load_down(curr->h_load.weight);
+			unsigned long w = scale_load_down(se_h_load(curr)->weight);
 
 			runtime += entity_key(cfs_rq, curr) * w;
 			weight += w;
@@ -814,7 +814,7 @@ static int vruntime_eligible(struct cfs_rq *cfs_rq, u64 vruntime)
 	long load = cfs_rq->sum_weight;
 
 	if (curr && curr->on_rq) {
-		unsigned long weight = scale_load_down(curr->h_load.weight);
+		unsigned long weight = scale_load_down(se_h_load(curr)->weight);
 
 		avg += entity_key(cfs_rq, curr) * weight;
 		load += weight;
@@ -3919,7 +3919,7 @@ dequeue_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se)
 static void
 rescale_entity(struct sched_entity *se, unsigned long weight, bool rel_vprot)
 {
-	long old_weight = se->h_load.weight;
+	long old_weight = se_h_load(se)->weight;
 
 	/*
 	 * VRUNTIME
@@ -4026,7 +4026,7 @@ static void reweight_eevdf(struct cfs_rq *cfs_rq, struct sched_entity *se,
 	bool rel_vprot = false;
 	u64 avruntime = 0;
 
-	if (se->h_load.weight == weight)
+	if (se_h_load(se)->weight == weight)
 		return;
 
 	if (on_rq) {
@@ -4046,7 +4046,7 @@ static void reweight_eevdf(struct cfs_rq *cfs_rq, struct sched_entity *se,
 
 	rescale_entity(se, weight, rel_vprot);
 
-	update_load_set(&se->h_load, weight);
+	update_load_set(se_h_load(se), weight);
 
 	if (on_rq) {
 		if (rel_vprot)
@@ -4535,13 +4535,13 @@ static inline void update_tg_load_avg(struct cfs_rq *cfs_rq)
 		return;
 
 	dl = cfs_rq->avg.load_avg - cfs_rq->tg_load_avg_contrib;
-	dr = cfs_rq->avg.runnable_avg - cfs_rq->tg_runnable_avg_contrib;
+	dr = cfs_rq->avg.runnable_avg - cfs_rq->removed.tg_runnable_avg_contrib;
 	if (abs(dl) > cfs_rq->tg_load_avg_contrib / 64 ||
-	    abs(dr) > cfs_rq->tg_runnable_avg_contrib / 64) {
+	    abs(dr) > cfs_rq->removed.tg_runnable_avg_contrib / 64) {
 		atomic_long_add(dl, &cfs_rq->tg->load_avg);
 		atomic_long_add(dr, &cfs_rq->tg->runnable_avg);
 		cfs_rq->tg_load_avg_contrib = cfs_rq->avg.load_avg;
-		cfs_rq->tg_runnable_avg_contrib = cfs_rq->avg.runnable_avg;
+		cfs_rq->removed.tg_runnable_avg_contrib = cfs_rq->avg.runnable_avg;
 		cfs_rq->last_update_tg_load_avg = now;
 	}
 }
@@ -4559,11 +4559,11 @@ static inline void clear_tg_load_avg(struct cfs_rq *cfs_rq)
 
 	now = sched_clock_cpu(cpu_of(rq_of(cfs_rq)));
 	dl = 0 - cfs_rq->tg_load_avg_contrib;
-	dr = 0 - cfs_rq->tg_runnable_avg_contrib;
+	dr = 0 - cfs_rq->removed.tg_runnable_avg_contrib;
 	atomic_long_add(dl, &cfs_rq->tg->load_avg);
 	atomic_long_add(dr, &cfs_rq->tg->runnable_avg);
 	cfs_rq->tg_load_avg_contrib = 0;
-	cfs_rq->tg_runnable_avg_contrib = 0;
+	cfs_rq->removed.tg_runnable_avg_contrib = 0;
 	cfs_rq->last_update_tg_load_avg = now;
 }
 
@@ -5674,9 +5674,9 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		 */
 		load = cfs_rq->sum_weight;
 		if (curr && curr->on_rq)
-			load += scale_load_down(curr->h_load.weight);
+			load += scale_load_down(se_h_load(curr)->weight);
 
-		lag *= load + scale_load_down(se->h_load.weight);
+		lag *= load + scale_load_down(se_h_load(se)->weight);
 		if (WARN_ON_ONCE(!load))
 			load = 1;
 		lag = div_s64(lag, load);
@@ -9651,6 +9651,7 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 	 * saved put/set pair. nse is kept for signature parity.
 	 */
 	(void)nse;
+	bool was_root_curr = (cfs_rq->curr == se);
 	while (se) {
 		cfs_rq = cfs_rq_of(se);
 		if (cfs_rq->h_curr == se)
@@ -9661,7 +9662,8 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 	/* Put 'current' back into the tree. */
 	cfs_rq = &rq->cfs;
 	se = &prev->se;
-	if (cfs_rq->curr == se) {
+	if (was_root_curr) {
+		/* h_curr aliases curr; put_prev_entity already cleared it. */
 		cfs_rq->curr = NULL;
 		if (se->on_rq)
 			__enqueue_entity(cfs_rq, se);

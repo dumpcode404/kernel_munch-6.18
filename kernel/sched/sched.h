@@ -496,7 +496,6 @@ struct task_group {
 	 * will also be accessed at each tick.
 	 */
 	atomic_long_t		load_avg ____cacheline_aligned;
-	atomic_long_t		runnable_avg;
 
 #endif /* CONFIG_FAIR_GROUP_SCHED */
 
@@ -535,7 +534,7 @@ struct task_group {
 	ANDROID_VENDOR_DATA_ARRAY(1, 4);
 #endif
 
-	ANDROID_KABI_RESERVE(1);
+	ANDROID_KABI_USE(1, atomic_long_t runnable_avg);
 	ANDROID_KABI_RESERVE(2);
 	ANDROID_KABI_RESERVE(3);
 	ANDROID_KABI_RESERVE(4);
@@ -711,13 +710,22 @@ struct cfs_rq {
 	 * 'curr' points to currently running entity on this cfs_rq.
 	 * It is set to NULL otherwise (i.e when none are currently running).
 	 */
-	struct sched_entity	*curr;
+	/*
+	 * 'h_curr' is the flat-hierarchy per-level current entity.
+	 * It aliases 'curr': at root both name the running task, at
+	 * group levels curr names the group entity, exactly as in
+	 * the hierarchical scheduler. Aliasing keeps cfs_rq layout
+	 * identical to main for prebuilt vendor modules.
+	 */
+	union {
+		struct sched_entity	*curr;
+		struct sched_entity	*h_curr;
+	};
 	struct sched_entity	*next;
 
 	/*
 	 * CFS load tracking
 	 */
-	struct sched_entity	*h_curr;
 	struct sched_avg	avg;
 #ifndef CONFIG_64BIT
 	u64			last_update_time_copy;
@@ -725,6 +733,8 @@ struct cfs_rq {
 	struct {
 		raw_spinlock_t	lock ____cacheline_aligned;
 		int		nr;
+		/* Fills padding; keeps cfs_rq layout identical to main. */
+		unsigned int	tg_runnable_avg_contrib;
 		unsigned long	load_avg;
 		unsigned long	util_avg;
 		unsigned long	runnable_avg;
@@ -733,7 +743,6 @@ struct cfs_rq {
 #ifdef CONFIG_FAIR_GROUP_SCHED
 	u64			last_update_tg_load_avg;
 	unsigned long		tg_load_avg_contrib;
-	unsigned long		tg_runnable_avg_contrib;
 	long			propagate;
 	long			prop_runnable_sum;
 
@@ -1726,6 +1735,12 @@ static inline struct cfs_rq *group_cfs_rq(struct sched_entity *grp)
 }
 
 #endif /* !CONFIG_FAIR_GROUP_SCHED */
+
+/* Flat-hierarchy weight lives in task_struct KABI reserves. */
+static inline struct load_weight *se_h_load(struct sched_entity *se)
+{
+	return &task_of(se)->h_load;
+}
 
 extern void update_rq_clock(struct rq *rq);
 
