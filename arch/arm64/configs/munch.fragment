@@ -532,9 +532,9 @@ CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y
 CONFIG_ANDROID_VENDOR_HOOKS=y
 
-# LTO back to none for boot isolation: the verified dev build uses
-# LTO_NONE. The LTO choice has no default, so select LTO_NONE.
-CONFIG_LTO_NONE=y
+# ThinLTO for cross-module optimisation. Boot was isolated with
+# LTO_NONE during bring-up; the tree is stable now.
+CONFIG_LTO_CLANG_THIN=y
 
 # zram default compression algorithm (Kconfig default is lzo-rle;
 # the LZ4 backend and CRYPTO_LZ4 are already built-in in gki_defconfig)
