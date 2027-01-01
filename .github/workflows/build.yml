@@ -134,7 +134,12 @@ jobs:
           python3 -c "import struct,sys; d=open('out/arch/arm64/boot/dtbo.img','rb').read(64); h=struct.unpack('>8I',d[:32]); e=struct.unpack('>8I',d[32:64]); print(f'dtbo.img magic={h[0]:#x} entries={h[4]} total={h[1]} data_offset={e[1]}'); sys.exit(0 if h[0]==0xD7B7AB1E and h[4]==1 and e[1]==64 else 1)"
           mkdir ak3pack
           cp -r packaging/ak3/. ak3pack/
-          cp -v out/arch/arm64/boot/Image ak3pack/Image
+          # Ship the kernel pre-compressed as Image.gz. Letting AK3/
+          # magiskboot recompress the raw Image produced a boot image
+          # whose ramdisk no longer splits (invalid gzip header) on
+          # the next flash.
+          gzip -9 -c out/arch/arm64/boot/Image > ak3pack/Image.gz
+          ls -la ak3pack/Image.gz
           cp -v "$BASE_DTB" ak3pack/dtb
           cp -v out/arch/arm64/boot/dtbo.img ak3pack/dtbo.img
           SHORT_SHA=$(echo "$GITHUB_SHA" | cut -c1-7)
