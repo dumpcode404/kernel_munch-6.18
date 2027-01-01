@@ -1790,6 +1790,7 @@ static const struct {
 	{ "dex2oat",		20,	0,	0,	512 },
 	{ "background",		20,	0,	0,	1024 },
 	{ "system-background",	30,	0,	0,	1024 },
+	{ "restricted",		30,	0,	0,	1024 },
 };
 
 /*
