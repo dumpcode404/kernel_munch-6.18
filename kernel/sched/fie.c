@@ -128,6 +128,8 @@ static DEFINE_PER_CPU(struct cpu_pmu, cpu_pmu_evs) = {
 	.sfd.lock = __RAW_SPIN_LOCK_UNLOCKED(cpu_pmu_evs.sfd.lock)
 };
 
+static DEFINE_PER_CPU_READ_MOSTLY(bool, cpu_counter_valid);
+static DEFINE_PER_CPU(bool, cpu_idle_counted);
 static DEFINE_PER_CPU_READ_MOSTLY(bool, cpu_has_amu);
 static DEFINE_PER_CPU_READ_MOSTLY(bool, cpu_has_amu_const);
 static DEFINE_PER_CPU_READ_MOSTLY(u32, cpu_max_freq);
@@ -198,6 +200,15 @@ void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq)
 	cpumask_copy(&t->cpus, cpus);
 	t->cpu = cpumask_first(cpus);
 	t->nr_domain_cpus = cpumask_weight(cpus);
+	/*
+	 * CPUs may have entered idle (or gone offline) before this domain
+	 * was registered; seed the idle count from the per-CPU flags so
+	 * the count is correct regardless of registration order.
+	 */
+	for_each_cpu(cpu, cpus) {
+		if (per_cpu(cpu_idle_counted, cpu))
+			t->idle_cpus++;
+	}
 
 	for_each_cpu(cpu, cpus)
 		per_cpu(domain_throt_data, cpu) = t;
@@ -217,10 +228,11 @@ static void release_perf_events(int cpu)
 	int i;
 
 	for (i = 0; i < PMU_EVT_MAX; i++) {
-		if (IS_ERR(cpev->pev[i]))
-			break;
+		if (!cpev->pev[i] || IS_ERR(cpev->pev[i]))
+			continue;
 
 		perf_event_release_kernel(cpev->pev[i]);
+		cpev->pev[i] = NULL;
 	}
 }
 
@@ -246,20 +258,27 @@ static int create_perf_events(int cpu)
 			goto release_pevs;
 		/*
 		 * fie_pmu_read() reads PMCCNTR_EL0 directly, which is only
-		 * this event when it landed on counter index 0. Warn if not:
-		 * measurements may be inaccurate, but failing CPU hotplug
-		 * over it would be worse.
+		 * this event when it landed on counter index 0. If it did
+		 * not, PMCCNTR_EL0 is some other (or no) event: reading it
+		 * anyway can yield a zero cycle delta, collapsing
+		 * arch_freq_scale to 0 and freezing the device. Refuse
+		 * the counter instead; the caller disables FIE for this
+		 * CPU and leaves the arch scale source alone.
 		 */
-		if (cpev->pev[i]->hw.idx != 0)
-			pr_warn("fie: cpu%d cycle counter idx %d, expected 0\n",
+		pr_info("fie: cpu%d cycle counter idx %d\n",
+			cpu, cpev->pev[i]->hw.idx);
+		if (cpev->pev[i]->hw.idx != 0) {
+			pr_warn("fie: cpu%d cycle counter idx %d, expected 0, disabling FIE on this CPU\n",
 				cpu, cpev->pev[i]->hw.idx);
+			goto release_pevs;
+		}
 	}
 
 	return 0;
 
 release_pevs:
 	release_perf_events(cpu);
-	return PTR_ERR(cpev->pev[i]);
+	return IS_ERR(cpev->pev[i]) ? PTR_ERR(cpev->pev[i]) : -ENODEV;
 }
 
 /*
@@ -489,6 +508,10 @@ static void update_thermal_pressure(struct throt_data *t,
 	 * different, and then aggregate the thermal pressure applied by all
 	 * sources. This updates all CPUs within the same clock domain.
 	 */
+	/* A measured cap of 0 is never a real throttle report. */
+	if (src == CPU_HW_THROTTLE && !cap)
+		cap = UINT_MAX;
+
 	if (t->cap[src] == cap)
 		return;
 
@@ -518,36 +541,52 @@ EXPORT_SYMBOL_GPL(fie_cpufreq_pressure);
 void fie_rate_set(int cpu, unsigned int freq)
 {
 	struct throt_data *t = per_cpu(domain_throt_data, cpu);
+	unsigned long flags;
 
 	if (!t)
 		return;
 
-	raw_spin_lock(&t->rate_lock);
+	/*
+	 * rate_lock is also taken from the scheduler tick (IRQ context)
+	 * and from cpufreq fast-switch (IRQs off); process-context
+	 * callers must disable IRQs or the tick can deadlock on the
+	 * same CPU.
+	 */
+	raw_spin_lock_irqsave(&t->rate_lock, flags);
 	if (!t->rate.set_time)
 		t->rate.set_time = __arch_counter_get_cntpct();
 	t->rate.freq = freq;
-	raw_spin_unlock(&t->rate_lock);
+	raw_spin_unlock_irqrestore(&t->rate_lock, flags);
 }
 EXPORT_SYMBOL_GPL(fie_rate_set);
 
 static void fie_rate_info(int cpu, struct fie_rate_info *r)
 {
 	struct throt_data *t = per_cpu(domain_throt_data, cpu);
+	unsigned long flags;
 
-	raw_spin_lock(&t->rate_lock);
+	memset(r, 0, sizeof(*r));
+	if (!t)
+		return;
+
+	raw_spin_lock_irqsave(&t->rate_lock, flags);
 	*r = t->rate;
-	raw_spin_unlock(&t->rate_lock);
+	raw_spin_unlock_irqrestore(&t->rate_lock, flags);
 }
 
 static void fie_rate_latched(int cpu, const struct fie_rate_info *cookie)
 {
 	struct throt_data *t = per_cpu(domain_throt_data, cpu);
+	unsigned long flags;
 
-	raw_spin_lock(&t->rate_lock);
+	if (!t)
+		return;
+
+	raw_spin_lock_irqsave(&t->rate_lock, flags);
 	if (t->rate.set_time == cookie->set_time &&
 	    t->rate.freq == cookie->freq)
 		t->rate.set_time = 0;
-	raw_spin_unlock(&t->rate_lock);
+	raw_spin_unlock_irqrestore(&t->rate_lock, flags);
 }
 
 static void reset_htd_data(struct htd_data *htd)
@@ -576,7 +615,7 @@ static void update_cpu_hw_throttle(void)
 	struct fie_rate_info rate_info;
 	u64 freq, max_freq, ns;
 
-	if (!t)
+	if (!t || !per_cpu(cpu_counter_valid, cpu))
 		goto reset_stats;
 
 	/*
@@ -591,7 +630,16 @@ static void update_cpu_hw_throttle(void)
 	/* Calculate the measured frequency */
 	max_freq = per_cpu(cpu_max_freq, cpu);
 	ns = cntpct_to_ns(htd->const_cyc);
+	if (!max_freq || !ns || !htd->cpu_cyc)
+		goto reset_stats;
 	freq = min(max_freq, USEC_PER_SEC * htd->cpu_cyc / ns);
+	/*
+	 * A zero measured frequency is a broken counter, not hardware
+	 * throttling: reporting it as a throttle cap of 0 would zero
+	 * the domain's effective capacity and freeze the device.
+	 */
+	if (!freq)
+		goto reset_stats;
 
 	/*
 	 * It may take a while for a CPU frequency change to latch, or the
@@ -611,6 +659,8 @@ static void update_cpu_hw_throttle(void)
 	 * CPU domain is throttled.
 	 */
 	fie_rate_info(cpu, &rate_info);
+	if (!rate_info.freq)
+		goto reset_stats;
 
 	/*
 	 * Assume the raw measured frequency is the same as the set frequency
@@ -664,23 +714,35 @@ reset_stats:
 static void set_cpu_hw_throttle_idle(int cpu, bool idle)
 {
 	struct throt_data *t = per_cpu(domain_throt_data, cpu);
+	unsigned int idle_cpus = 0;
+	int c;
+
+	/*
+	 * Track idle state per CPU and recompute the domain count from
+	 * the flags. Increment/decrement accounting underflows when a
+	 * CPU comes online (or its domain registers) in an order the
+	 * counter did not expect, after which the all-idle clear never
+	 * fires and a stale throttle cap sticks forever.
+	 */
+	per_cpu(cpu_idle_counted, cpu) = idle;
 
 	if (!t)
 		return;
 
 	raw_spin_lock(&t->idle_cpu_lock);
-	if (idle) {
+	for_each_cpu(c, &t->cpus) {
+		if (per_cpu(cpu_idle_counted, c))
+			idle_cpus++;
+	}
+	t->idle_cpus = idle_cpus;
+	if (idle && idle_cpus == t->nr_domain_cpus) {
 		/*
-		 * Clear the measured hardware throttle for the CPU domain when
-		 * all CPUs in the domain are idle.
+		 * Clear the measured hardware throttle for the CPU domain
+		 * when all CPUs in the domain are idle.
 		 */
-		if (++t->idle_cpus == t->nr_domain_cpus) {
-			raw_spin_lock(&t->throt_lock);
-			update_thermal_pressure(t, CPU_HW_THROTTLE, UINT_MAX);
-			raw_spin_unlock(&t->throt_lock);
-		}
-	} else {
-		t->idle_cpus--;
+		raw_spin_lock(&t->throt_lock);
+		update_thermal_pressure(t, CPU_HW_THROTTLE, UINT_MAX);
+		raw_spin_unlock(&t->throt_lock);
 	}
 	raw_spin_unlock(&t->idle_cpu_lock);
 }
@@ -710,6 +772,13 @@ static void add_sfd_data(struct sfd_data *sfd, const struct pmu_stat *cur,
 static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 {
 	struct cpu_pmu *pmu = &per_cpu(cpu_pmu_evs, cpu);
+
+	if (!per_cpu(cpu_counter_valid, cpu)) {
+		/* Still service a remote rq whose CPU has a valid counter. */
+		if (rq->cpu != cpu && per_cpu(cpu_counter_valid, rq->cpu))
+			update_freq_scale(rq->cpu, rq, false);
+		return;
+	}
 	struct sfd_data *sfd = &pmu->sfd;
 	struct htd_data *htd = &pmu->htd;
 	struct pmu_stat cur, prev;
@@ -741,9 +810,20 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 			u64 freq, ns = cntpct_to_ns(sfd->const_cyc);
 
 			/* Report the measured frequency and reset the stats */
-			freq = min(max_freq, USEC_PER_SEC * sfd->cpu_cyc / ns);
-			per_cpu(arch_freq_scale, cpu) =
-				SCHED_CAPACITY_SCALE * freq / max_freq;
+			freq = ns ? min(max_freq,
+					USEC_PER_SEC * sfd->cpu_cyc / ns) : 0;
+			/*
+			 * Never publish a zero frequency scale: a zero
+			 * cycle delta means the counter is not counting
+			 * what we think it is, and scale 0 collapses
+			 * PELT/CASS/schedutil capacity and freezes the
+			 * device. Keep the previous scale instead.
+			 */
+			if (freq)
+				per_cpu(arch_freq_scale, cpu) =
+					max_t(unsigned long, 1,
+					      SCHED_CAPACITY_SCALE * freq /
+					      max_freq);
 			reset_sfd_data(sfd);
 		} else if (sfd->const_cyc) {
 			/*
@@ -837,6 +917,9 @@ static void fie_cpu_idle(int cpu, bool idle)
 
 	set_cpu_hw_throttle_idle(cpu, idle);
 
+	if (!per_cpu(cpu_counter_valid, cpu))
+		return;
+
 	if (idle) {
 		/* Update the current counters one last time before idling */
 		pmu_update_stats(cpu, pmu, &cur, &prev);
@@ -915,10 +998,23 @@ static int fie_cpuhp_up(unsigned int cpu)
 		per_cpu(cpu_has_amu_const, cpu) = false;
 	}
 
+	per_cpu(cpu_counter_valid, cpu) = has_amu;
 	if (!has_amu) {
 		ret = create_perf_events(cpu);
-		if (ret)
-			return ret;
+		if (ret) {
+			/*
+			 * No usable cycle counter on this CPU. Keep the
+			 * CPU online and leave the arch scale source
+			 * alone; FIE simply does not measure here.
+			 * Failing hotplug over a perf counter would be
+			 * far worse.
+			 */
+			pr_warn("fie: cpu%d no usable cycle counter (%d), FIE disabled on this CPU\n",
+				cpu, ret);
+			set_cpu_hw_throttle_idle(cpu, false);
+			return 0;
+		}
+		per_cpu(cpu_counter_valid, cpu) = true;
 	}
 
 	/* Initialize the pointers to the saved CPU stats */
@@ -949,8 +1045,9 @@ static int fie_cpuhp_down(unsigned int cpu)
 {
 	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
 					 cpumask_of(cpu));
-	if (!per_cpu(cpu_has_amu, cpu))
+	if (!per_cpu(cpu_has_amu, cpu) && per_cpu(cpu_counter_valid, cpu))
 		release_perf_events(cpu);
+	per_cpu(cpu_counter_valid, cpu) = false;
 
 	/*
 	 * Set the hardware throttle idle flag for this CPU, so this CPU is
