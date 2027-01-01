@@ -7428,7 +7428,7 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * is unenforceable. Park it on the limbo list like an
 	 * already-throttled task; unthrottle re-enqueues it.
 	 */
-	if (throttled_hierarchy(cfs_rq_of(se)) &&
+	if (!se->on_rq && throttled_hierarchy(cfs_rq_of(se)) &&
 	    !task_current_donor(rq, p)) {
 		list_add(&p->throttle_node,
 			 &cfs_rq_of(se)->throttled_limbo_list);
@@ -7450,10 +7450,6 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 			WARN_ON_ONCE(1);
 		return;
 	}
-	/* Stale delayed flag on a dequeued task must not requeue it. */
-	if (!se->on_rq)
-		se->sched_delayed = 0;
-
 	/*
 	 * The code below (indirectly) updates schedutil which looks at
 	 * the cfs_rq utilization to select a frequency.
@@ -7633,8 +7629,8 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 	if (unlikely(!was_sched_idle && sched_idle_rq(rq)))
 		rq->next_balance = jiffies;
 
-	if (se->sched_delayed)
-		clear_delayed(se);
+	if (task_delayed)
+		finish_delayed_dequeue_entity(se);
 
 	if (task_delayed) {
 
