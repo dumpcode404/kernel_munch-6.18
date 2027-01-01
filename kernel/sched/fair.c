@@ -9323,7 +9323,7 @@ again:
 
 	/* Might not have done put_prev_entity() */
 	if (cfs_rq->curr && cfs_rq->curr->on_rq)
-		update_curr(cfs_rq);
+		update_curr_fair(rq);
 
 	se = pick_next_entity(rq, true);
 	if (!se)
@@ -9370,6 +9370,14 @@ again:
 	se = &p->se;
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
+	/*
+	 * Flat hierarchy: the optimised fair->fair path walks group
+	 * entities and never maintains the root rq->cfs tree/curr
+	 * invariant, losing prev from the tree. Always take the
+	 * simple put_prev_set_next_task() path.
+	 */
+	if (prev->sched_class == &fair_sched_class)
+		goto simple;
 	if (prev->sched_class != &fair_sched_class)
 		goto simple;
 
@@ -9518,7 +9526,7 @@ static void yield_task_fair(struct rq *rq)
 	/*
 	 * Update run-time statistics of the 'current'.
 	 */
-	update_curr(cfs_rq);
+	update_curr_fair(rq);
 	/*
 	 * Tell update_rq_clock() that we've just updated,
 	 * so we don't do microscopic update in schedule()
