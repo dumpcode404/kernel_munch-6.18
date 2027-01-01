@@ -325,6 +325,9 @@ static u64 __calc_delta(u64 delta_exec, unsigned long weight, struct load_weight
  */
 static inline u64 calc_delta_fair(u64 delta, struct sched_entity *se)
 {
+	/* h_load == 0 would saturate the inverse weight; never divide by it. */
+	if (!se->h_load.weight)
+		se->h_load.weight = se->load.weight ? : NICE_0_LOAD;
 	if (se->h_load.weight != NICE_0_LOAD)
 		delta = __calc_delta(delta, NICE_0_LOAD, &se->h_load);
 
@@ -4093,7 +4096,7 @@ unsigned long __calc_prop_weight(struct cfs_rq *cfs_rq, struct sched_entity *se,
 				 unsigned long weight)
 {
 	weight *= se->load.weight;
-	if (parent_entity(se))
+	if (parent_entity(se) && cfs_rq->load.weight)
 		weight /= cfs_rq->load.weight;
 	else
 		weight /= NICE_0_LOAD;
@@ -7449,16 +7452,23 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 	 * XXX comment on the curr thing
 	 */
 	curr = (cfs_rq->curr == se);
-	if (curr)
-		place_entity(cfs_rq, se, flags);
 
 	if (se->on_rq && se->sched_delayed)
 		requeue_delayed_entity(cfs_rq, se);
 
 	weight = enqueue_hierarchy(p, flags);
 
-	if (!curr) {
-		reweight_eevdf(cfs_rq, se, weight, false);
+	/*
+	 * Reweight before placing, for curr too: place_entity() divides
+	 * the slice by h_load, so placing curr with a stale or zero
+	 * h_load (first enqueue, cgroup move) corrupts its deadline
+	 * before it ever competes. Curr is not in the tree, so
+	 * reweight_eevdf() with on_rq=false only updates the weight.
+	 */
+	reweight_eevdf(cfs_rq, se, weight, false);
+	if (curr) {
+		place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
+	} else {
 		place_entity(cfs_rq, se, flags | ENQUEUE_QUEUED);
 		__enqueue_entity(cfs_rq, se);
 	}

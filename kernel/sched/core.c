@@ -1618,8 +1618,11 @@ void set_load_weight(struct task_struct *p, bool update_load)
 	 */
 	if (update_load && p->sched_class->reweight_task)
 		p->sched_class->reweight_task(task_rq(p), p, &lw);
-	else
+	else {
 		p->se.load = lw;
+		/* Keep the flat-hierarchy weight non-zero and in sync. */
+		p->se.h_load = lw;
+	}
 }
 
 #ifdef CONFIG_UCLAMP_TASK
@@ -5390,8 +5393,18 @@ static void __sched_fork(u64 clone_flags, struct task_struct *p)
 	p->se.sum_exec_runtime		= 0;
 	p->se.prev_sum_exec_runtime	= 0;
 	p->se.nr_migrations		= 0;
-	p->se.vruntime			= 0;
-	p->se.vlag			= 0;
+	p->se.vruntime		= 0;
+	/*
+	 * Flat hierarchy: h_load must never be zero. calc_delta_fair()
+	 * divides by it, and a zero weight makes the inverse weight
+	 * saturate, exploding vruntime/deadline on first placement.
+	 * Seed it from the inherited load; enqueue reweights it to the
+	 * proportional flat weight before the task competes.
+	 */
+	p->se.h_load		= p->se.load;
+	if (!p->se.h_load.weight)
+		p->se.h_load.weight = NICE_0_LOAD;
+	p->se.vlag		= 0;
 	p->se.rel_deadline		= 0;
 	INIT_LIST_HEAD(&p->se.group_node);
 
