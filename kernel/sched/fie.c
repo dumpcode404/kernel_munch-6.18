@@ -185,6 +185,27 @@ void fie_init_cpu_domain(const struct cpumask *cpus, unsigned int max_freq)
 	struct throt_data *t;
 	int cpu;
 
+	/*
+	 * max_freq is in kHz and is the denominator of every published
+	 * frequency scale. A bogus value (e.g. CPUFREQ_ENTRY_INVALID,
+	 * ~0u, from an unfiltered freq table) collapses arch_freq_scale
+	 * to 1 and freezes the device without any panic. Refuse it.
+	 */
+	if (!max_freq || max_freq > 10000000U) {
+		pr_err("fie: refusing bogus max_freq %u kHz\n", max_freq);
+		return;
+	}
+
+	/* Policy re-init: keep the existing domain, just refresh max. */
+	t = per_cpu(domain_throt_data, cpumask_first(cpus));
+	if (t && cpumask_equal(&t->cpus, cpus)) {
+		for_each_cpu(cpu, cpus)
+			per_cpu(cpu_max_freq, cpu) = max_freq;
+		return;
+	}
+	pr_info("fie: domain cpus %*pbl max_freq %u kHz\n",
+		cpumask_pr_args(cpus), max_freq);
+
 	for_each_cpu(cpu, cpus)
 		per_cpu(cpu_max_freq, cpu) = max_freq;
 
@@ -819,7 +840,14 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 			 * PELT/CASS/schedutil capacity and freezes the
 			 * device. Keep the previous scale instead.
 			 */
-			if (freq)
+			/*
+			 * Reject implausibly small scales too: the lowest
+			 * OPP of any sm8250 cluster is well above 1/16 of
+			 * its max, so a smaller value means the sample
+			 * window or counter is broken, not that the CPU
+			 * is running that slowly.
+			 */
+			if (freq && freq * 16 >= max_freq)
 				per_cpu(arch_freq_scale, cpu) =
 					max_t(unsigned long, 1,
 					      SCHED_CAPACITY_SCALE * freq /

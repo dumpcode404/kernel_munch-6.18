@@ -571,9 +571,15 @@ static int qcom_cpufreq_hw_cpu_init(struct cpufreq_policy *policy)
 		unsigned int max_freq = 0;
 		int i;
 
-		for (i = 0; policy->freq_table[i].frequency != CPUFREQ_TABLE_END; i++)
-			if (policy->freq_table[i].frequency > max_freq)
-				max_freq = policy->freq_table[i].frequency;
+		for (i = 0; policy->freq_table[i].frequency != CPUFREQ_TABLE_END; i++) {
+			unsigned int freq = policy->freq_table[i].frequency;
+
+			/* Invalid LUT rows are ~0u and must not become max_freq. */
+			if (freq == CPUFREQ_ENTRY_INVALID || !freq)
+				continue;
+			if (freq > max_freq)
+				max_freq = freq;
+		}
 		fie_init_cpu_domain(policy->cpus, max_freq);
 	}
 
