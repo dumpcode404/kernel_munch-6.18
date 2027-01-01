@@ -5879,7 +5879,13 @@ void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, bool first)
 	}
 
 	update_stats_curr_start(cfs_rq, se);
-	WARN_ON_ONCE(cfs_rq->h_curr);
+	/*
+	 * h_curr must always name the entity now running at this
+	 * level. A stale value left by the same-group shortcut in
+	 * put_prev/set_next breaks update_curr() accounting and
+	 * bandwidth resched; overwrite it rather than only warning.
+	 */
+	WARN_ON_ONCE(cfs_rq->h_curr && cfs_rq->h_curr != se);
 	cfs_rq->h_curr = se;
 
 	/*
@@ -5912,6 +5918,8 @@ pick_next_entity(struct rq *rq, bool protect)
 	struct sched_entity *se;
 
 	se = pick_eevdf(cfs_rq, protect);
+	if (!se)
+		return NULL;
 	if (throttled_hierarchy(cfs_rq_of(se)) &&
 	    se != cfs_rq->curr) {
 		/* Bandwidth exclusion safety net, see enqueue/throttle. */
@@ -5952,8 +5960,9 @@ static void put_prev_entity(struct cfs_rq *cfs_rq, struct sched_entity *prev)
 		/* in !on_rq case, update occurred at dequeue */
 		update_load_avg(cfs_rq, prev, 0);
 	}
-	WARN_ON_ONCE(cfs_rq->h_curr != prev);
-	cfs_rq->h_curr = NULL;
+	WARN_ON_ONCE(cfs_rq->h_curr && cfs_rq->h_curr != prev);
+	if (cfs_rq->h_curr == prev)
+		cfs_rq->h_curr = NULL;
 }
 
 static void
@@ -9280,6 +9289,7 @@ static void check_preempt_wakeup_fair(struct rq *rq, struct task_struct *p, int 
 	struct sched_entity *nse, *se = &donor->se, *pse = &p->se;
 	struct cfs_rq *cfs_rq = &rq->cfs;
 	int cse_is_idle, pse_is_idle;
+	int pick_tries = 0;
 	bool ignore = false;
 	bool preempt = false;
 
@@ -9390,8 +9400,12 @@ static void check_preempt_wakeup_fair(struct rq *rq, struct task_struct *p, int 
 pick:
 	if (cfs_rq->h_nr_queued) {
 		nse = pick_next_entity(rq, preempt_action != PREEMPT_WAKEUP_SHORT);
-		if (unlikely(!nse))
+		if (unlikely(!nse)) {
+			/* Same no-progress bound as pick_task_fair(). */
+			if (++pick_tries > 8)
+				return;
 			goto pick;
+		}
 
 		/* If @p has become the most eligible task, force preemption */
 		if (nse == pse)
@@ -9417,6 +9431,7 @@ static struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
 	struct sched_entity *se;
 	struct task_struct *p;
 	int new_tasks;
+	int tries = 0;
 
 again:
 	if (!cfs_rq->h_nr_queued)
@@ -9427,8 +9442,22 @@ again:
 		update_curr_fair(rq);
 
 	se = pick_next_entity(rq, true);
-	if (!se)
+	if (!se) {
+		/*
+		 * pick_next_entity() returning NULL must make progress
+		 * (throttled/delayed dequeue). If h_nr_queued disagrees
+		 * with the tree, looping here spins under the rq lock
+		 * with IRQs off and hangs boot at the logo with no
+		 * ramoops. Bound the retries and fall back to idle;
+		 * the next tick/wakeup retries with fresh state.
+		 */
+		if (++tries > 8) {
+			WARN_ONCE(1, "sched/fair: pick made no progress, h_nr_queued=%u curr=%p\n",
+				  cfs_rq->h_nr_queued, cfs_rq->curr);
+			return NULL;
+		}
 		goto again;
+	}
 
 	p = task_of(se);
 	return p;
@@ -9575,25 +9604,20 @@ static void put_prev_task_fair(struct rq *rq, struct task_struct *prev, struct t
 		nse = &next->se;
 #endif
 
+	/*
+	 * Flat hierarchy: clear h_curr at every level, always. The
+	 * same-group shortcut left ancestor h_curr pointing at the
+	 * previous task's entities; set_next_task_fair() then skipped
+	 * set_next_entity() for those levels, so update_curr() and
+	 * bandwidth accounting ran against the wrong entity. The
+	 * walk is short (cgroup depth) and correctness beats the
+	 * saved put/set pair. nse is kept for signature parity.
+	 */
+	(void)nse;
 	while (se) {
 		cfs_rq = cfs_rq_of(se);
-		if (!nse || cfs_rq->h_curr)
+		if (cfs_rq->h_curr == se)
 			put_prev_entity(cfs_rq, se);
-#ifdef CONFIG_FAIR_GROUP_SCHED
-		if (nse) {
-			if (is_same_group(se, nse))
-				break;
-
-			int d = nse->depth - se->depth;
-			if (d >= 0) {
-				/* nse has equal or greater depth, ascend */
-				nse = parent_entity(nse);
-				/* if nse is the deeper, do not ascend se */
-				if (d > 0)
-					continue;
-			}
-		}
-#endif
 		se = parent_entity(se);
 	}
 
@@ -14143,9 +14167,8 @@ static void set_next_task_fair(struct rq *rq, struct task_struct *p, bool first)
 	for_each_sched_entity(se) {
 		cfs_rq = cfs_rq_of(se);
 
-		if (!IS_ENABLED(CONFIG_FAIR_GROUP_SCHED) ||
-		    !first || !cfs_rq->h_curr)
-			set_next_entity(cfs_rq, se, first);
+		/* Always install h_curr; see put_prev_task_fair(). */
+		set_next_entity(cfs_rq, se, first);
 
 		/* ensure bandwidth has been allocated on our new cfs_rq */
 		throttled |= account_cfs_rq_runtime(cfs_rq, 0);
