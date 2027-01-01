@@ -4314,9 +4314,12 @@ static long calc_up_shares(struct cfs_rq *cfs_rq)
 
 DEFINE_STATIC_CALL(calc_group_shares, calc_concur_shares);
 
+static void update_cfs_group(struct sched_entity *se);
+
 void __sched_cgroup_mode_update(int mode)
 {
 	long (*func)(struct cfs_rq *);
+	int cpu;
 	switch (mode) {
 	case 0:
 		func = &calc_up_shares;
@@ -4336,6 +4339,34 @@ void __sched_cgroup_mode_update(int mode)
 		break;
 	}
 	static_call_update(calc_group_shares, func);
+
+	/*
+	 * Flat hierarchy: queued tasks keep stale h_load until next
+	 * enqueue/set_next. Refresh group weights and reweight every
+	 * queued task so the new mode takes effect immediately.
+	 */
+	for_each_possible_cpu(cpu) {
+		struct rq *rq = cpu_rq(cpu);
+		struct rq_flags rf;
+		struct sched_entity *se, *tmp;
+
+		rq_lock_irqsave(rq, &rf);
+		update_rq_clock(rq);
+		list_for_each_entry_safe(se, tmp, &rq->cfs_tasks, group_node) {
+			unsigned long weight = NICE_0_LOAD;
+			struct sched_entity *ese;
+
+			if (!entity_is_task(se) || !se->on_rq)
+				continue;
+			for_each_sched_entity(ese = se) {
+				update_cfs_group(ese);
+				weight = __calc_prop_weight(cfs_rq_of(ese),
+							    ese, weight);
+			}
+			reweight_eevdf(&rq->cfs, se, weight, true);
+		}
+		rq_unlock_irqrestore(rq, &rf);
+	}
 }
 
 /*
@@ -5637,9 +5668,9 @@ place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		 */
 		load = cfs_rq->sum_weight;
 		if (curr && curr->on_rq)
-			load += scale_load_down(curr->load.weight);
+			load += scale_load_down(curr->h_load.weight);
 
-		lag *= load + scale_load_down(se->load.weight);
+		lag *= load + scale_load_down(se->h_load.weight);
 		if (WARN_ON_ONCE(!load))
 			load = 1;
 		lag = div_s64(lag, load);

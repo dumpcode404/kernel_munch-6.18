@@ -603,6 +603,7 @@ static void debugfs_ext_server_init(void)
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
 static int cgroup_mode = 2;
+static DEFINE_MUTEX(cgroup_mode_mutex);
 
 /* See __sched_cgroup_mode_update(). */
 static const char *cgroup_mode_str[] = {
@@ -639,8 +640,10 @@ static ssize_t sched_cgroup_write(struct file *filp, const char __user *ubuf,
 	if (mode < 0)
 		return mode;
 
+	mutex_lock(&cgroup_mode_mutex);
 	__sched_cgroup_mode_update(mode);
 	WRITE_ONCE(cgroup_mode, mode);
+	mutex_unlock(&cgroup_mode_mutex);
 
 	*ppos += cnt;
 	return cnt;
