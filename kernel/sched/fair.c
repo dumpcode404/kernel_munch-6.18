@@ -9402,6 +9402,24 @@ static void check_preempt_wakeup_fair(struct rq *rq, struct task_struct *p, int 
 		goto preempt;
 	if (ignore)
 		return;
+#ifdef CONFIG_UCLAMP_TASK_GROUP
+	/*
+	 * Latency-sensitive wakees (SurfaceFlinger/binder in foreground,
+	 * display, top-app) wake per-vsync and cannot wait out curr's
+	 * slice protection (2.8ms against an 8.3ms frame budget at
+	 * 120Hz) without the UI feeling sticky.  Let an eligible
+	 * latency-sensitive wakee compete without slice protection;
+	 * EEVDF pick still decides, so an ineligible or later-deadline
+	 * wakee does not preempt and curr cannot starve.
+	 */
+	if (!(wake_flags & WF_FORK) && !pse->sched_delayed &&
+	    task_group(p)->latency_sensitive &&
+	    entity_eligible(cfs_rq, pse)) {
+		preempt_action = PREEMPT_WAKEUP_SHORT;
+		goto pick;
+	}
+#endif
+
 	/*
 	 * If @p has a shorter slice than current and @p is eligible, override
 	 * current's slice protection in order to allow preemption.
