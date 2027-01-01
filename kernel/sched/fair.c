@@ -4358,7 +4358,8 @@ void __sched_cgroup_mode_update(int mode)
 
 			if (!entity_is_task(se) || !se->on_rq)
 				continue;
-			for_each_sched_entity(ese = se) {
+			ese = se;
+			for_each_sched_entity(ese) {
 				update_cfs_group(ese);
 				weight = __calc_prop_weight(cfs_rq_of(ese),
 							    ese, weight);
@@ -5590,6 +5591,7 @@ void __setparam_fair(struct task_struct *p, const struct sched_attr *attr)
 static void
 place_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 {
+	unsigned int nr_queued = cfs_rq->h_nr_queued;
 	u64 vslice, vruntime = avg_vruntime(cfs_rq);
 	s64 lag = 0;
 
@@ -5820,8 +5822,6 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 		if (task_on_rq_migrating(task_of(se)))
 			action |= DO_DETACH;
 
-		if ((flags & DEQUEUE_SLEEP) && !(flags & DEQUEUE_DELAYED))
-			action |= UPDATE_UTIL_EST;
 	}
 
 	/*
@@ -5861,7 +5861,7 @@ dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, int flags)
 }
 
 
-static void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
+void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se, bool first)
 {
 
 	/* 'current' is not kept within the tree. */
@@ -5899,6 +5899,8 @@ static void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 
 
 static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags);
+
+static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags);
 
 static struct sched_entity *
 pick_next_entity(struct rq *rq, bool protect)
@@ -7572,7 +7574,8 @@ static bool __dequeue_task(struct rq *rq, struct task_struct *p, int flags)
 
 		if (sched_feat(DELAY_DEQUEUE) && delay &&
 		    !entity_eligible(cfs_rq, se)) {
-			update_load_avg(cfs_rq_of(se), se, UPDATE_UTIL_EST);
+			update_load_avg(cfs_rq_of(se), se, 0);
+			util_est_update(cfs_rq, task_of(se), true);
 			set_delayed(se);
 			return false;
 		}
@@ -9397,7 +9400,7 @@ preempt:
 	resched_curr_lazy(rq);
 }
 
-struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
+static struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
 	__must_hold(__rq_lockp(rq))
 {
 	struct cfs_rq *cfs_rq = &rq->cfs;
@@ -9495,13 +9498,13 @@ again:
 				pse = parent_entity(pse);
 			}
 			if (se_depth >= pse_depth) {
-				set_next_entity(cfs_rq_of(se), se);
+				set_next_entity(cfs_rq_of(se), se, false);
 				se = parent_entity(se);
 			}
 		}
 
 		put_prev_entity(cfs_rq, pse);
-		set_next_entity(cfs_rq, se);
+		set_next_entity(cfs_rq, se, true);
 
 		__set_next_task_fair(rq, p, true);
 	}
@@ -13942,7 +13945,6 @@ static void task_tick_fair(struct rq *rq, struct task_struct *curr, int queued)
 	if (static_branch_unlikely(&sched_numa_balancing))
 		task_tick_numa(rq, curr);
 
-	task_tick_cache(rq, curr);
 
 	update_misfit_status(curr, rq);
 	check_update_overutilized_status(task_rq(curr));
@@ -14133,7 +14135,7 @@ static void set_next_task_fair(struct rq *rq, struct task_struct *p, bool first)
 
 		if (!IS_ENABLED(CONFIG_FAIR_GROUP_SCHED) ||
 		    !first || !cfs_rq->h_curr)
-			set_next_entity(cfs_rq, se);
+			set_next_entity(cfs_rq, se, first);
 
 		/* ensure bandwidth has been allocated on our new cfs_rq */
 		throttled |= account_cfs_rq_runtime(cfs_rq, 0);
@@ -14269,7 +14271,7 @@ void online_fair_sched_group(struct task_group *tg)
 		attach_entity_cfs_rq(se);
 		sync_throttle(tg, i);
 		if (tg->parent)
-			tg_cfs_rq(tg, i)->idle = tg_cfs_rq(tg->parent, i)->idle;
+			tg->cfs_rq[i]->idle = tg->parent->cfs_rq[i]->idle;
 		rq_unlock_irq(rq, &rf);
 	}
 }
@@ -14356,7 +14358,8 @@ static void reweight_queued_tg_tasks(struct rq *rq, struct task_group *tg)
 				break;
 		if (!ptg)
 			continue;
-		for_each_sched_entity(ese = se)
+		ese = se;
+		for_each_sched_entity(ese)
 			weight = __calc_prop_weight(cfs_rq_of(ese), ese, weight);
 		reweight_eevdf(&rq->cfs, se, weight, true);
 	}
