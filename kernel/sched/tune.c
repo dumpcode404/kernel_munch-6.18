@@ -93,7 +93,7 @@ static int schedtune_css_online(struct cgroup_subsys_state *css)
 	const char *name = css->cgroup && css->cgroup->kn ?
 			   css->cgroup->kn->name : NULL;
 
-	if (!st->boost_written && name && !strcmp(name, "top-app")) {
+	if (!st->boost_written && name && (!strcmp(name, "top-app") || !strcmp(name, "foreground"))) {
 		sched_uclamp_enable();
 		WRITE_ONCE(st->boost, 10);
 	}
