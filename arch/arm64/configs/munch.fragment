@@ -532,9 +532,9 @@ CONFIG_ANDROID_BINDER_IPC=y
 CONFIG_ANDROID_BINDERFS=y
 CONFIG_ANDROID_VENDOR_HOOKS=y
 
-# ThinLTO for cross-module optimisation. Boot was isolated with
-# LTO_NONE during bring-up; the tree is stable now.
-CONFIG_LTO_CLANG_THIN=y
+# LTO_NONE: ThinLTO build (d34863b, run 53064876541) drops
+# straight to fastboot on device, so LTO stays off for this tree.
+CONFIG_LTO_NONE=y
 
 # zram default compression algorithm (Kconfig default is lzo-rle;
 # the LZ4 backend and CRYPTO_LZ4 are already built-in in gki_defconfig)
