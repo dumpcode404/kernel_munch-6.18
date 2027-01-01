@@ -286,13 +286,16 @@ static int create_perf_events(int cpu)
 		 * the counter instead; the caller disables FIE for this
 		 * CPU and leaves the arch scale source alone.
 		 */
-		pr_info("fie: cpu%d cycle counter idx %d\n",
-			cpu, cpev->pev[i]->hw.idx);
-		if (cpev->pev[i]->hw.idx != 0) {
-			pr_warn("fie: cpu%d cycle counter idx %d, expected 0, disabling FIE on this CPU\n",
-				cpu, cpev->pev[i]->hw.idx);
-			goto release_pevs;
-		}
+		/*
+		 * The PMU driver always allocates the CPU_CYCLES event
+		 * (0x11) to PMCCNTR_EL0; hw.idx is only its internal
+		 * numbering (31 on modern arm_pmuv3, 0 on old drivers,
+		 * -1 before first schedule). Gating on idx == 0 rejects
+		 * every usable counter on this tree. Runtime delta
+		 * guards in update_freq_scale() validate the counter.
+		 */
+		pr_info("fie: cpu%d cycle counter idx %d state %d\n",
+			cpu, cpev->pev[i]->hw.idx, cpev->pev[i]->state);
 	}
 
 	return 0;
@@ -492,6 +495,10 @@ static void pmu_update_stats(int cpu, struct cpu_pmu *pmu,
 			     struct pmu_stat *cur, struct pmu_stat *prev)
 {
 	struct pmu_stat *cur_ptr;
+	unsigned long flags;
+
+	/* Prevent IRQ reentrancy corrupting the pointer-pair state. */
+	local_irq_save(flags);
 
 	if (prev) {
 		struct pmu_stat *ptr1, *ptr2;
@@ -513,8 +520,11 @@ static void pmu_update_stats(int cpu, struct cpu_pmu *pmu,
 
 	/* Publish the updated stats */
 	cur_ptr = pmu_get_cur_writer(pmu);
-	*cur_ptr = *cur;
-	pmu_put_cur_writer(pmu, cur_ptr);
+	if (cur_ptr) {
+		*cur_ptr = *cur;
+		pmu_put_cur_writer(pmu, cur_ptr);
+	}
+	local_irq_restore(flags);
 }
 
 /* Must be called with t->throt_lock held */
@@ -529,8 +539,8 @@ static void update_thermal_pressure(struct throt_data *t,
 	 * different, and then aggregate the thermal pressure applied by all
 	 * sources. This updates all CPUs within the same clock domain.
 	 */
-	/* A measured cap of 0 is never a real throttle report. */
-	if (src == CPU_HW_THROTTLE && !cap)
+	/* A cap of 0 is never a real throttle report. */
+	if (!cap)
 		cap = UINT_MAX;
 
 	if (t->cap[src] == cap)
@@ -574,7 +584,7 @@ void fie_rate_set(int cpu, unsigned int freq)
 	 * same CPU.
 	 */
 	raw_spin_lock_irqsave(&t->rate_lock, flags);
-	if (!t->rate.set_time)
+	if (!t->rate.set_time || freq > t->rate.freq)
 		t->rate.set_time = __arch_counter_get_cntpct();
 	t->rate.freq = freq;
 	raw_spin_unlock_irqrestore(&t->rate_lock, flags);
@@ -661,6 +671,8 @@ static void update_cpu_hw_throttle(void)
 	 */
 	if (!freq)
 		goto reset_stats;
+	/* Floor the cap: idle-contaminated windows measure near zero. */
+	freq = max_t(u64, freq, max_freq / 8);
 
 	/*
 	 * It may take a while for a CPU frequency change to latch, or the
@@ -721,12 +733,16 @@ static void update_cpu_hw_throttle(void)
 	 * Report the throttle detected by measuring the real frequency, unless
 	 * there's a newer frequency measurement from another CPU in the domain.
 	 */
-	raw_spin_lock(&t->throt_lock);
-	if (htd->start > t->last_htd_cntpct) {
-		t->last_htd_cntpct = htd->start;
-		update_thermal_pressure(t, CPU_HW_THROTTLE, freq);
+	{
+		unsigned long flags;
+
+		raw_spin_lock_irqsave(&t->throt_lock, flags);
+		if (htd->start > t->last_htd_cntpct) {
+			t->last_htd_cntpct = htd->start;
+			update_thermal_pressure(t, CPU_HW_THROTTLE, freq);
+		}
+		raw_spin_unlock_irqrestore(&t->throt_lock, flags);
 	}
-	raw_spin_unlock(&t->throt_lock);
 
 reset_stats:
 	reset_htd_data(htd);
@@ -750,7 +766,10 @@ static void set_cpu_hw_throttle_idle(int cpu, bool idle)
 	if (!t)
 		return;
 
-	raw_spin_lock(&t->idle_cpu_lock);
+	{
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&t->idle_cpu_lock, flags);
 	for_each_cpu(c, &t->cpus) {
 		if (per_cpu(cpu_idle_counted, c))
 			idle_cpus++;
@@ -765,7 +784,8 @@ static void set_cpu_hw_throttle_idle(int cpu, bool idle)
 		update_thermal_pressure(t, CPU_HW_THROTTLE, UINT_MAX);
 		raw_spin_unlock(&t->throt_lock);
 	}
-	raw_spin_unlock(&t->idle_cpu_lock);
+	raw_spin_unlock_irqrestore(&t->idle_cpu_lock, flags);
+	}
 }
 
 static void reset_sfd_data(struct sfd_data *sfd)
@@ -803,6 +823,7 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	struct sfd_data *sfd = &pmu->sfd;
 	struct htd_data *htd = &pmu->htd;
 	struct pmu_stat cur, prev;
+	unsigned long flags;
 
 	if (local_cpu) {
 		pmu_update_stats(cpu, pmu, &cur, &prev);
@@ -813,7 +834,7 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 	 * Don't race with remote CPUs which may update the current CPU's
 	 * runqueue clock and thus access sfd in parallel, and vice versa.
 	 */
-	raw_spin_lock(&sfd->lock);
+	raw_spin_lock_irqsave(&sfd->lock, flags);
 	if (local_cpu)
 		add_sfd_data(sfd, &cur, &prev);
 
@@ -868,7 +889,7 @@ static void update_freq_scale(int cpu, struct rq *rq, bool local_cpu)
 			sfd->stale = true;
 		}
 	}
-	raw_spin_unlock(&sfd->lock);
+	raw_spin_unlock_irqrestore(&sfd->lock, flags);
 
 	/*
 	 * Update the frequency scale data for the remote CPU when the updated
@@ -925,6 +946,10 @@ void fie_update_rq_clock(struct rq *rq)
  */
 static void fie_tick_entry(void *data, struct rq *rq)
 {
+	if (!static_branch_unlikely(&fie_ready))
+		return;
+	if (unlikely(!cpu_active(raw_smp_processor_id())))
+		return;
 	update_cpu_hw_throttle();
 }
 
@@ -934,6 +959,7 @@ static void fie_cpu_idle(int cpu, bool idle)
 	struct sfd_data *sfd = &pmu->sfd;
 	struct htd_data *htd = &pmu->htd;
 	struct pmu_stat cur, prev;
+	unsigned long flags;
 
 	/* Don't race with reboot */
 	if (!static_branch_unlikely(&fie_ready))
@@ -949,13 +975,15 @@ static void fie_cpu_idle(int cpu, bool idle)
 		return;
 
 	if (idle) {
+		/* Discard throttle window; it must not span idle time. */
+		reset_htd_data(htd);
 		/* Update the current counters one last time before idling */
 		pmu_update_stats(cpu, pmu, &cur, &prev);
 
 		/* Accumulate data for calculating the CPU's frequency */
-		raw_spin_lock(&sfd->lock);
+		raw_spin_lock_irqsave(&sfd->lock, flags);
 		add_sfd_data(sfd, &cur, &prev);
-		raw_spin_unlock(&sfd->lock);
+		raw_spin_unlock_irqrestore(&sfd->lock, flags);
 	} else {
 		/*
 		 * For CPUs which don't support AMU const cycles: update the
@@ -1026,7 +1054,6 @@ static int fie_cpuhp_up(unsigned int cpu)
 		per_cpu(cpu_has_amu_const, cpu) = false;
 	}
 
-	per_cpu(cpu_counter_valid, cpu) = has_amu;
 	if (!has_amu) {
 		ret = create_perf_events(cpu);
 		if (ret) {
@@ -1039,10 +1066,10 @@ static int fie_cpuhp_up(unsigned int cpu)
 			 */
 			pr_warn("fie: cpu%d no usable cycle counter (%d), FIE disabled on this CPU\n",
 				cpu, ret);
+			per_cpu(arch_freq_scale, cpu) = SCHED_CAPACITY_SCALE;
 			set_cpu_hw_throttle_idle(cpu, false);
 			return 0;
 		}
-		per_cpu(cpu_counter_valid, cpu) = true;
 	}
 
 	/* Initialize the pointers to the saved CPU stats */
@@ -1062,7 +1089,14 @@ static int fie_cpuhp_up(unsigned int cpu)
 	reset_sfd_data(sfd);
 	reset_htd_data(htd);
 
+	/* Replace any arch source only now that the counter is valid. */
+	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
+					 cpumask_of(cpu));
 	topology_set_scale_freq_source(&fie_sfd, cpumask_of(cpu));
+
+	/* Publish validity last, after cur_ptr/stats are ready. */
+	smp_wmb();
+	per_cpu(cpu_counter_valid, cpu) = true;
 
 	/* Clear the hardware throttle idle flag for this CPU */
 	set_cpu_hw_throttle_idle(cpu, false);
@@ -1071,11 +1105,13 @@ static int fie_cpuhp_up(unsigned int cpu)
 
 static int fie_cpuhp_down(unsigned int cpu)
 {
+	per_cpu(cpu_counter_valid, cpu) = false;
+	smp_wmb();
 	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
 					 cpumask_of(cpu));
-	if (!per_cpu(cpu_has_amu, cpu) && per_cpu(cpu_counter_valid, cpu))
+	per_cpu(arch_freq_scale, cpu) = SCHED_CAPACITY_SCALE;
+	if (!per_cpu(cpu_has_amu, cpu))
 		release_perf_events(cpu);
-	per_cpu(cpu_counter_valid, cpu) = false;
 
 	/*
 	 * Set the hardware throttle idle flag for this CPU, so this CPU is
@@ -1135,8 +1171,12 @@ static int __init fie_init(void)
 	 *
 	 * A new scale_freq_data callback is installed in fie_cpuhp_up().
 	 */
-	topology_clear_scale_freq_source(SCALE_FREQ_SOURCE_ARCH,
-					 cpu_possible_mask);
+	/*
+	 * Do not clear the arch scale source globally here: if the
+	 * counter turns out unusable, CPUs would be left with no
+	 * source and a stale scale. fie_cpuhp_up() replaces the
+	 * source per CPU after validating its counter.
+	 */
 
 	/* Register the CPU hotplug notifier with calls to all online CPUs */
 	cpuhp_state = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "fie",
@@ -1165,10 +1205,13 @@ static int __init fie_init(void)
 	if (ret)
 		goto err_cpuhp;
 
+	ret = register_reboot_notifier(&fie_reboot_nb);
+	if (ret)
+		goto err_cpuhp;
+
 	/* Begin updating CPU scheduler statistics from update_rq_clock() */
 	static_branch_enable(&fie_ready);
-
-	register_reboot_notifier(&fie_reboot_nb);
+	pr_info("fie: ready\n");
 	return 0;
 
 err_cpuhp:
