@@ -9,7 +9,12 @@
 #include <trace/hooks/sched.h>
 #include "sched.h"
 
-#define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 4)
+#define IOWAIT_BOOST_MIN	(SCHED_CAPACITY_SCALE / 8)
+
+/* DVFS headroom factors, scaled by SCHED_CAPACITY_SCALE. */
+#define SUGOV_DVFS_HEADROOM_FACTOR_LITTLE	1280
+#define SUGOV_DVFS_HEADROOM_FACTOR_MID		1228
+#define SUGOV_DVFS_HEADROOM_FACTOR_PRIME	1126
 
 struct sugov_tunables {
 	struct gov_attr_set	attr_set;
@@ -262,8 +267,27 @@ unsigned long sugov_effective_cpu_perf(int cpu, unsigned long actual,
 				 unsigned long min,
 				 unsigned long max)
 {
-	/* Add dvfs headroom to actual utilization */
-	actual = map_util_perf(actual);
+	/*
+	 * Add tapered DVFS headroom to actual utilization: 25% on the
+	 * little cluster, 20% on the mid cluster and 10% on the prime
+	 * core, tapering to nothing as utilization approaches capacity
+	 * where the extra frequency is most expensive. This replaces
+	 * the flat 25% margin, which over-boosts the big cores.
+	 */
+	if (actual < SCHED_CAPACITY_SCALE) {
+		unsigned int factor;
+
+		if (cpu <= 3)
+			factor = SUGOV_DVFS_HEADROOM_FACTOR_LITTLE;
+		else if (cpu == 7)
+			factor = SUGOV_DVFS_HEADROOM_FACTOR_PRIME;
+		else
+			factor = SUGOV_DVFS_HEADROOM_FACTOR_MID;
+
+		actual += ((SCHED_CAPACITY_SCALE - actual) *
+			   (factor - SCHED_CAPACITY_SCALE)) >>
+			  SCHED_CAPACITY_SHIFT;
+	}
 	/* Actually we don't need to target the max performance */
 	if (actual < max)
 		max = actual;
@@ -870,9 +894,16 @@ static int sugov_init(struct cpufreq_policy *policy)
 		goto stop_kthread;
 	}
 
-	tunables->down_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
-	/* Ramp up faster than the transition delay for responsiveness. */
-	tunables->up_rate_limit_us = min(tunables->down_rate_limit_us, 500U);
+	/*
+	 * Hold frequency for 2ms before ramping down so brief idle gaps
+	 * between frames do not drop the cluster to a low OPP that the
+	 * next frame then has to ramp back from. Ramp up stays capped
+	 * at 500us: the hardware switches fast and wakeup latency is
+	 * what the UI feels.
+	 */
+	tunables->down_rate_limit_us = 2000;
+	tunables->up_rate_limit_us = min(cpufreq_policy_transition_delay_us(policy),
+					 500U);
 
 	policy->governor_data = sg_policy;
 	sg_policy->tunables = tunables;
