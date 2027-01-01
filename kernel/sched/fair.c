@@ -519,7 +519,7 @@ static int se_is_idle(struct sched_entity *se)
 #endif /* !CONFIG_FAIR_GROUP_SCHED */
 
 static __always_inline
-void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec);
+bool account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec);
 
 /**************************************************************
  * Scheduling class tree data structure manipulation methods:
@@ -776,9 +776,14 @@ static s64 entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se, u64 avrunt
 	return clamp(vlag, -limit, limit);
 }
 
-static void update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
+static bool update_entity_lag(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
-	se->vlag = entity_lag(cfs_rq, se, avg_vruntime(cfs_rq));
+	s64 vlag = entity_lag(cfs_rq, se, avg_vruntime(cfs_rq));
+
+	if (se->vlag == vlag)
+		return false;
+	se->vlag = vlag;
+	return true;
 }
 
 /*
@@ -966,9 +971,6 @@ static void __enqueue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 	rb_add_augmented_cached(&se->run_node, &cfs_rq->tasks_timeline,
 				__entity_less, &min_vruntime_cb);
 }
-	WARN_ON_ONCE(&rq_of(cfs_rq)->cfs != cfs_rq);
-	WARN_ON_ONCE(!entity_is_task(se));
-
 
 static void __dequeue_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 {
@@ -5480,7 +5482,6 @@ static inline int util_fits_cpu(unsigned long util,
 	 *
 	 * Cases (a) and (b) are handled in the 'fits' variable already. We
 	 * just need to consider an extra check for case (c) after ensuring we
-	unsigned int nr_queued = cfs_rq->h_nr_queued;
 	 * handle the case uclamp_min > uclamp_max.
 	 */
 	uclamp_min = min(uclamp_min, uclamp_max);
@@ -6062,12 +6063,13 @@ static void __account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec)
 }
 
 static __always_inline
-void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec)
+bool account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec)
 {
 	if (!cfs_bandwidth_used() || !cfs_rq->runtime_enabled)
-		return;
+		return false;
 
 	__account_cfs_rq_runtime(cfs_rq, delta_exec);
+	return cfs_rq->throttled;
 }
 
 static inline int cfs_rq_throttled(struct cfs_rq *cfs_rq)
@@ -7069,7 +7071,7 @@ static void sched_fair_update_stop_tick(struct rq *rq, struct task_struct *p)
 
 #else /* !CONFIG_CFS_BANDWIDTH: */
 
-static void account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec) {}
+static bool account_cfs_rq_runtime(struct cfs_rq *cfs_rq, u64 delta_exec) { return false; }
 static bool check_cfs_rq_runtime(struct cfs_rq *cfs_rq) { return false; }
 static void check_enqueue_throttle(struct cfs_rq *cfs_rq) {}
 static inline void sync_throttle(struct task_group *tg, int cpu) {}
@@ -14232,6 +14234,38 @@ void init_tg_cfs_entry(struct task_group *tg, struct cfs_rq *cfs_rq,
 	se->parent = parent;
 }
 
+
+/*
+ * Flat hierarchy: a shares/idle change only updates group entity
+ * weights; queued tasks keep a stale h_load until their next
+ * enqueue/set_next. Recompute the proportional weight of every
+ * queued task in @tg's subtree on this rq and reweight it in the
+ * root tree so the change takes effect immediately.
+ */
+static void reweight_queued_tg_tasks(struct rq *rq, struct task_group *tg)
+{
+	struct sched_entity *se, *tmp;
+	struct task_struct *p;
+
+	list_for_each_entry_safe(se, tmp, &rq->cfs_tasks, group_node) {
+		struct task_group *ptg;
+		unsigned long weight = NICE_0_LOAD;
+		struct sched_entity *ese;
+
+		if (!entity_is_task(se) || !se->on_rq)
+			continue;
+		p = task_of(se);
+		for (ptg = task_group(p); ptg; ptg = ptg->parent)
+			if (ptg == tg)
+				break;
+		if (!ptg)
+			continue;
+		for_each_sched_entity(ese = se)
+			weight = __calc_prop_weight(cfs_rq_of(ese), ese, weight);
+		reweight_eevdf(&rq->cfs, se, weight, true);
+	}
+}
+
 static DEFINE_MUTEX(shares_mutex);
 
 static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
@@ -14254,14 +14288,90 @@ static int __sched_group_set_shares(struct task_group *tg, unsigned long shares)
 	tg->shares = shares;
 	for_each_possible_cpu(i) {
 		struct rq *rq = cpu_rq(i);
+		struct sched_entity *se = tg->se[i];
 		struct rq_flags rf;
-		struct tg_set_idle_struct tsi = {
-			.idle = idle ? 1 : -1,
-			.cpu = i,
-		};
+
+		/* Propagate contribution to hierarchy */
+		rq_lock_irqsave(rq, &rf);
+		update_rq_clock(rq);
+		for_each_sched_entity(se) {
+			update_load_avg(cfs_rq_of(se), se, UPDATE_TG);
+			update_cfs_group(se);
+		}
+		reweight_queued_tg_tasks(rq, tg);
+		rq_unlock_irqrestore(rq, &rf);
+	}
+
+	return 0;
+}
+
+int sched_group_set_shares(struct task_group *tg, unsigned long shares)
+{
+	int ret;
+
+	mutex_lock(&shares_mutex);
+	if (tg_is_idle(tg))
+		ret = -EINVAL;
+	else
+		ret = __sched_group_set_shares(tg, shares);
+	mutex_unlock(&shares_mutex);
+
+	return ret;
+}
+
+int sched_group_set_idle(struct task_group *tg, long idle)
+{
+	int i;
+
+	if (tg == &root_task_group)
+		return -EINVAL;
+
+	if (idle < 0 || idle > 1)
+		return -EINVAL;
+
+	mutex_lock(&shares_mutex);
+
+	if (tg->idle == idle) {
+		mutex_unlock(&shares_mutex);
+		return 0;
+	}
+
+	tg->idle = idle;
+
+	for_each_possible_cpu(i) {
+		struct rq *rq = cpu_rq(i);
+		struct sched_entity *se = tg->se[i];
+		struct cfs_rq *grp_cfs_rq = tg->cfs_rq[i];
+		bool was_idle = cfs_rq_is_idle(grp_cfs_rq);
+		long idle_task_delta;
+		struct rq_flags rf;
 
 		rq_lock_irqsave(rq, &rf);
-		walk_tg_tree_from(tg, tg_nop, tg_set_idle_up, &tsi);
+
+		grp_cfs_rq->idle = idle;
+		if (WARN_ON_ONCE(was_idle == cfs_rq_is_idle(grp_cfs_rq)))
+			goto next_cpu;
+
+		idle_task_delta = grp_cfs_rq->h_nr_queued -
+				  grp_cfs_rq->h_nr_idle;
+		if (!cfs_rq_is_idle(grp_cfs_rq))
+			idle_task_delta *= -1;
+
+		for_each_sched_entity(se) {
+			struct cfs_rq *cfs_rq = cfs_rq_of(se);
+
+			if (!se->on_rq)
+				break;
+
+			cfs_rq->h_nr_idle += idle_task_delta;
+
+			/* Already accounted at parent level and above. */
+			if (cfs_rq_is_idle(cfs_rq))
+				break;
+		}
+
+		reweight_queued_tg_tasks(rq, tg);
+next_cpu:
 		rq_unlock_irqrestore(rq, &rf);
 	}
 
