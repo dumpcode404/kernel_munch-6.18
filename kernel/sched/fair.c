@@ -5867,6 +5867,8 @@ static void set_next_entity(struct cfs_rq *cfs_rq, struct sched_entity *se)
 }
 
 
+static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags);
+
 static struct sched_entity *
 pick_next_entity(struct rq *rq, bool protect)
 {
@@ -5874,6 +5876,17 @@ pick_next_entity(struct rq *rq, bool protect)
 	struct sched_entity *se;
 
 	se = pick_eevdf(cfs_rq, protect);
+	if (throttled_hierarchy(cfs_rq_of(se)) &&
+	    se != cfs_rq->curr) {
+		/* Bandwidth exclusion safety net, see enqueue/throttle. */
+		struct task_struct *p = task_of(se);
+
+		dequeue_task_fair(rq, p, DEQUEUE_SLEEP | DEQUEUE_THROTTLE);
+		list_add(&p->throttle_node,
+			 &cfs_rq_of(se)->throttled_limbo_list);
+		p->throttled = true;
+		return NULL;
+	}
 	if (se->sched_delayed) {
 		__dequeue_task(rq, task_of(se), DEQUEUE_SLEEP | DEQUEUE_DELAYED);
 		/*
@@ -6366,6 +6379,36 @@ static bool throttle_cfs_rq(struct cfs_rq *cfs_rq)
 	 */
 	cfs_rq->throttled = 1;
 	WARN_ON_ONCE(cfs_rq->throttled_clock);
+
+	/*
+	 * Flat hierarchy: queued tasks of this group sit in the root
+	 * tree, not in a group entity that throttle could dequeue.
+	 * Move them to limbo so pick cannot select them; curr is
+	 * handled by the return-to-userspace throttle work.
+	 */
+	{
+		struct sched_entity *se, *tmp;
+
+		list_for_each_entry_safe(se, tmp, &rq->cfs_tasks, group_node) {
+			struct task_struct *p;
+			struct task_group *ptg;
+
+			if (!entity_is_task(se) || !se->on_rq)
+				continue;
+			p = task_of(se);
+			if (task_current_donor(rq, p) || p->throttled)
+				continue;
+			for (ptg = task_group(p); ptg; ptg = ptg->parent)
+				if (ptg == cfs_rq->tg)
+					break;
+			if (!ptg)
+				continue;
+			dequeue_task_fair(rq, p, DEQUEUE_SLEEP | DEQUEUE_THROTTLE);
+			list_add(&p->throttle_node,
+				 &cfs_rq_of(&p->se)->throttled_limbo_list);
+			p->throttled = true;
+		}
+	}
 	return true;
 }
 
@@ -7328,6 +7371,20 @@ enqueue_task_fair(struct rq *rq, struct task_struct *p, int flags)
 
 	if (task_is_throttled(p) && enqueue_throttled_task(p))
 		return;
+
+	/*
+	 * Flat hierarchy bandwidth exclusion: a task waking into a
+	 * throttled hierarchy must not enter the root tree, or quota
+	 * is unenforceable. Park it on the limbo list like an
+	 * already-throttled task; unthrottle re-enqueues it.
+	 */
+	if (throttled_hierarchy(cfs_rq_of(se)) &&
+	    !task_current_donor(rq, p)) {
+		list_add(&p->throttle_node,
+			 &cfs_rq_of(se)->throttled_limbo_list);
+		p->throttled = true;
+		return;
+	}
 
 	/*
 	 * The code below (indirectly) updates schedutil which looks at
