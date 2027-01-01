@@ -9464,7 +9464,7 @@ static struct task_struct *pick_task_fair(struct rq *rq, struct rq_flags *rf)
 
 	if (!sr_pick_logged) {
 		sr_pick_logged = true;
-		pr_info("sched/fair: single-runqueue pick active cpu%d h_nr_queued %u\n",
+		pr_emerg("sched/fair: SR-MARKER pick cpu%d h_nr_queued %u\n",
 			cpu_of(rq), rq->cfs.h_nr_queued);
 	}
 	struct cfs_rq *cfs_rq = &rq->cfs;
@@ -14685,6 +14685,8 @@ void show_numa_stats(struct task_struct *p, struct seq_file *m)
 __init void init_sched_fair_class(void)
 {
 	int i;
+
+	pr_emerg("sched/fair: SR-MARKER init_sched_fair_class\n");
 
 	for_each_possible_cpu(i) {
 		zalloc_cpumask_var_node(&per_cpu(load_balance_mask, i), GFP_KERNEL, cpu_to_node(i));
